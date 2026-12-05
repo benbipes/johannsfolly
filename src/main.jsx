@@ -2,6 +2,10 @@ import React, { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App.jsx'
 import VersionBanner from './components/VersionBanner.jsx'
+import { isNativeApp } from './version.js'
+
+// The iOS app draws under the status bar, so its layout keeps more room at the top.
+if (isNativeApp()) document.documentElement.classList.add('native-app')
 import { clearCacheKeepHistory } from './leaderboard.js'
 
 class ErrorBoundary extends React.Component {

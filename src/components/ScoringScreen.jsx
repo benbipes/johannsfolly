@@ -212,8 +212,6 @@ export default function ScoringScreen({
     setDarts(prev => prev.slice(0, -1));
   }
 
-  const submittedCount = game.players.filter(p => p.finished || (p.roundCompleted ?? 0) >= game.round).length;
-
   // Sort players by progress for mini standings
   const sortedPlayers = game.players
     .map((p, i) => ({ ...p, originalIndex: i }))
@@ -261,25 +259,19 @@ export default function ScoringScreen({
       <div className="scoring-main-body">
         <div className="scoring-turn-column">
           {isRoundScored ? (
-            <div className="card" style={{ textAlign: 'center', padding: '2rem 1rem' }}>
-              <div style={{ fontSize: '3rem', marginBottom: '0.5rem', color: 'var(--accent)' }}>✓</div>
-              <h2>Round {game.round} Score Submitted!</h2>
-              <p style={{ color: 'var(--accent)', fontWeight: 800, fontSize: '1.3rem', marginTop: '0.35rem' }}>
+            // Who else still has to throw shows as the check marks in the standings below.
+            <div className="card" style={{ textAlign: 'center', padding: '1.25rem 1rem' }}>
+              <div style={{ fontSize: '2.4rem', lineHeight: 1, marginBottom: '0.35rem', color: 'var(--accent)' }}>✓</div>
+              <h2>Round {game.round} submitted</h2>
+              <p style={{ color: 'var(--accent)', fontWeight: 800, fontSize: '1.2rem', marginTop: '0.25rem' }}>
                 {activePlayer.name}
-              </p>
-              <div className="winner-rounds-badge" style={{ marginTop: '0.85rem', marginBottom: '0.35rem' }}>
-                <span className="winner-rounds-icon">🎯</span>
-                <span>Round <strong>{game.round}</strong> Completed</span>
-              </div>
-              <p style={{ color: 'var(--muted)', fontSize: '1.05rem', marginTop: '0.75rem' }}>
-                Waiting for remaining players to submit Round {game.round}… ({submittedCount} / {game.players.length} ready)
               </p>
               {onBackOutScore && (
                 <button
                   type="button"
                   className="btn-secondary btn-backout-large"
                   onClick={() => onBackOutScore(selectedIdx)}
-                  style={{ marginTop: '1.25rem' }}
+                  style={{ marginTop: '0.9rem' }}
                 >
                   ↩ Back Out Score & Rescore
                 </button>
@@ -335,20 +327,10 @@ export default function ScoringScreen({
                         {opt.label}
                       </button>
                     ))}
-                    {/* Always shown, and only greyed out once a dart is in, so it never
-                        moves the score buttons. */}
-                    <button
-                      type="button"
-                      className="figma-score-btn btn-bridge"
-                      onClick={handleJumpOffBridge}
-                      disabled={darts.length > 0}
-                      title="Three misses"
-                    >
-                      🌉 Jump off a bridge
-                    </button>
                   </div>
-                  {/* Fixed-height slot below the buttons, so showing or hiding these
-                      never moves the score buttons under a player's finger. */}
+                  {/* Fixed-height row below the buttons, so what's in it can change without
+                      moving the score buttons under a player's finger. "Jump off a bridge" only
+                      works before the first dart, so "Undo last dart" takes its place after. */}
                   <div className="scoring-action-slot">
                     {darts.length > 0 ? (
                       <button
@@ -358,19 +340,31 @@ export default function ScoringScreen({
                       >
                         ↩ Undo last dart
                       </button>
-                    ) : onBackOutScore && canBackOutLastTurn(game, activePlayer) ? (
-                      <button
-                        type="button"
-                        className="backout-score-btn backout-last-turn-btn"
-                        onClick={() => {
-                          if (window.confirm(`Back out ${activePlayer.name}'s Round ${game.round - 1} score so they can rescore?`)) {
-                            onBackOutScore(selectedIdx);
-                          }
-                        }}
-                      >
-                        ↩ Back out Round {game.round - 1} score
-                      </button>
-                    ) : null}
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="figma-score-btn btn-bridge"
+                          onClick={handleJumpOffBridge}
+                          title="Three misses"
+                        >
+                          🌉 Jump off a bridge
+                        </button>
+                        {onBackOutScore && canBackOutLastTurn(game, activePlayer) && (
+                          <button
+                            type="button"
+                            className="backout-score-btn backout-last-turn-btn"
+                            onClick={() => {
+                              if (window.confirm(`Back out ${activePlayer.name}'s Round ${game.round - 1} score so they can rescore?`)) {
+                                onBackOutScore(selectedIdx);
+                              }
+                            }}
+                          >
+                            ↩ Back out Round {game.round - 1}
+                          </button>
+                        )}
+                      </>
+                    )}
                   </div>
                 </div>
               )}
@@ -388,7 +382,7 @@ export default function ScoringScreen({
           {/* Current Standings Card */}
           <div className="card figma-standings-card">
             <p className="figma-standings-title">
-              CURRENT STANDINGS — ROUND {game.round}
+              Standings
             </p>
             <div className="figma-standings-list">
               {sortedPlayers.map((p) => {
@@ -431,8 +425,9 @@ export default function ScoringScreen({
                                 }
                               }}
                               title={`Back out ${p.name}'s score for Round ${game.round}`}
+                              aria-label={`Back out ${p.name}'s score`}
                             >
-                              ↩ Back Out
+                              ↩<span className="backout-row-label"> Back Out</span>
                             </button>
                           )}
                         </div>
@@ -441,7 +436,7 @@ export default function ScoringScreen({
                         <span className={`figma-target-val${atBull ? ' at-bull' : ''}`}>
                           {p.finished ? (pastBull > 0 ? `🎯 Bull +${pastBull}` : '🎯 Bull') : target}
                         </span>
-                        <span className="figma-mpr-val">{mpr} MPR • {pRounds} {pRounds === 1 ? 'rnd' : 'rnds'}</span>
+                        <span className="figma-mpr-val">{mpr} MPR<span className="figma-rounds-val"> • {pRounds} {pRounds === 1 ? 'rnd' : 'rnds'}</span></span>
                       </div>
                     </div>
                   </div>

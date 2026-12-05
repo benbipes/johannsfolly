@@ -833,11 +833,11 @@ export default function App() {
                       )}
                     </div>
                   </div>
-                  <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.15rem' }}>
-                    <span style={{ color: 'var(--accent2)', fontWeight: 800, fontSize: '0.95rem' }}>
+                  <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.15rem', flexShrink: 0, whiteSpace: 'nowrap', marginLeft: '0.5rem' }}>
+                    <span style={{ color: 'var(--accent2)', fontWeight: 800, fontSize: '0.9rem' }}>
                       {pPerfects > 0 ? `✨ ${pPerfects} Perfect${pPerfects > 1 ? 's' : ''}` : '0 Perfects'}
                     </span>
-                    <span style={{ color: 'var(--accent)', fontWeight: 800, fontSize: '1.05rem' }}>
+                    <span style={{ color: 'var(--accent)', fontWeight: 800, fontSize: '0.95rem' }}>
                       🏆 {pLegs} Leg{pLegs !== 1 ? 's' : ''} Won
                     </span>
                   </div>
@@ -865,7 +865,7 @@ export default function App() {
           </div>
         )}
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginTop: '0.75rem', width: '100%' }}>
+        <div className="winner-actions" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginTop: '0.75rem', width: '100%' }}>
           {finalWinners.length > 0 && (
             <button
               className="btn-secondary btn-backout-large"

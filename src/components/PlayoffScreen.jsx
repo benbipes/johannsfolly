@@ -355,11 +355,12 @@ export default function PlayoffScreen({
           <p style={{ fontSize: '1.4rem', fontWeight: 800, color: 'var(--accent)', marginTop: '0.35rem' }}>
             {currentLiveScore} mark{currentLiveScore !== 1 ? 's' : ''}
           </p>
-          <p style={{ color: 'var(--muted)', fontSize: '0.95rem', marginTop: '0.75rem' }}>
-            {allSubmitted
-              ? 'Tallying playoff results…'
-              : `Waiting for remaining players to finish… (${submittedCount} / ${playoffPlayers.length} ready)`}
-          </p>
+          {/* How many are still throwing shows in the standings below. */}
+          {allSubmitted && (
+            <p style={{ color: 'var(--muted)', fontSize: '0.95rem', marginTop: '0.75rem' }}>
+              Tallying playoff results…
+            </p>
+          )}
         </div>
       ) : (
         <div className="card" style={{ padding: '1.25rem 1rem' }}>

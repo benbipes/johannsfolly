@@ -127,7 +127,7 @@ export default function Lobby({
 
         <div className="card lobby-span-full">
           <p className="section-title" style={{ marginBottom: '0.75rem' }}>Join a Room</p>
-          <div className="player-list" style={{ marginBottom: '0.5rem' }}>
+          <div className="player-list">
             <div className="player-row">
               <input
                 type="text"
@@ -138,19 +138,19 @@ export default function Lobby({
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
-                style={{ letterSpacing: '0.15em', textTransform: 'uppercase' }}
+                style={{ letterSpacing: '0.15em', textTransform: 'uppercase', minWidth: 0 }}
               />
+              <button
+                className="btn-secondary"
+                style={{ flexShrink: 0, alignSelf: 'stretch', padding: '0 1.25rem' }}
+                onClick={handleJoin}
+                disabled={joinCode.trim().length === 0}
+              >
+                Join
+              </button>
             </div>
           </div>
-          {joinError && <p style={{ color: 'var(--danger)', fontSize: '0.85rem', marginBottom: '0.5rem' }}>{joinError}</p>}
-          <button
-            className="btn-secondary"
-            style={{ width: '100%' }}
-            onClick={handleJoin}
-            disabled={joinCode.trim().length === 0}
-          >
-            Join Room
-          </button>
+          {joinError && <p style={{ color: 'var(--danger)', fontSize: '0.85rem', marginTop: '0.5rem' }}>{joinError}</p>}
 
           {availableRooms.length > 0 && (
             <>
@@ -183,9 +183,11 @@ export default function Lobby({
           🏆 Leaderboard
         </button>
 
+        {/* Rarely needed, so a small link rather than a big button. */}
         <button
-          className="btn-secondary"
-          style={{ width: '100%', color: 'var(--danger)', borderColor: 'var(--danger)', fontSize: '0.9rem' }}
+          type="button"
+          className="text-link-action text-link-danger"
+          style={{ alignSelf: 'center' }}
           onClick={() => {
             if (window.confirm('Clear all cached rooms, logged users, saved games, and sound settings? Your leaderboard history is kept.')) {
               clearCacheKeepHistory();

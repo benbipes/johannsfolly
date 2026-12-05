@@ -104,23 +104,23 @@ describe('ScoringScreen', () => {
   it('puts the back-out button below the score buttons so it never moves them', () => {
     const html = scoringHtml([fresh('Slipster'), fresh('Johann')]);
 
-    expect(html).toContain('Back out Round 1 score');
-    expect(html.indexOf('figma-score-grid')).toBeLessThan(html.indexOf('Back out Round 1 score'));
-    expect(html.indexOf('scoring-action-slot')).toBeLessThan(html.indexOf('Back out Round 1 score'));
+    expect(html).toContain('Back out Round 1');
+    expect(html.indexOf('figma-score-grid')).toBeLessThan(html.indexOf('Back out Round 1'));
+    expect(html.indexOf('scoring-action-slot')).toBeLessThan(html.indexOf('Back out Round 1'));
   });
 
-  it('offers Jump off a bridge under the score buttons', () => {
+  it('offers Jump off a bridge in the fixed row under the score buttons', () => {
     const html = scoringHtml([fresh('Slipster'), fresh('Johann')]);
 
     expect(html).toContain('Jump off a bridge');
-    expect(html.indexOf('btn-triple')).toBeLessThan(html.indexOf('Jump off a bridge'));
-    expect(html.indexOf('Jump off a bridge')).toBeLessThan(html.indexOf('scoring-action-slot'));
+    expect(html.indexOf('btn-triple')).toBeLessThan(html.indexOf('scoring-action-slot'));
+    expect(html.indexOf('scoring-action-slot')).toBeLessThan(html.indexOf('Jump off a bridge'));
   });
 
   it('keeps the action slot when another player has scored and back-out is gone', () => {
     const html = scoringHtml([fresh('Slipster'), fresh('Johann', { roundCompleted: 2 })]);
 
-    expect(html).not.toContain('Back out Round 1 score');
+    expect(html).not.toContain('Back out Round 1');
     expect(html).toContain('scoring-action-slot');
   });
 });
