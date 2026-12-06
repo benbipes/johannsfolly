@@ -317,3 +317,25 @@ describe('importHistoryFile', () => {
     expect(await importHistoryFile(fileOf({ hello: 1 }))).toBeNull();
   });
 });
+
+describe('recording MPR', () => {
+  it('records marks past Bull and the rounds each player played, tie-breaker included', () => {
+    const players = [
+      { name: 'Alex', finished: true, finishedRound: 9, targetIndex: 24 },
+      { name: 'Ben', finished: true, finishedRound: 9, targetIndex: 21 },
+    ];
+
+    recordGame(players, [0], 9, { Alex: 30, Ben: 25 }, { Alex: 33, Ben: 30 }, 'g-mpr', { Alex: 11, Ben: 11 });
+
+    const games = JSON.parse(localStorage.getItem(HISTORY_KEY)).players;
+    expect(games.Alex.games.at(-1)).toMatchObject({ totalMarks: 30, rounds: 11, totalDarts: 33 });
+    expect(games.Ben.games.at(-1)).toMatchObject({ totalMarks: 25, rounds: 11 });
+  });
+
+  it('counts marks past Bull even when no totals are passed in', () => {
+    recordGame([{ name: 'Kate', finished: true, finishedRound: 8, targetIndex: 23 }], [0], 8, {}, {}, 'g-k');
+
+    const kate = JSON.parse(localStorage.getItem(HISTORY_KEY)).players.Kate.games.at(-1);
+    expect(kate).toMatchObject({ totalMarks: 23, rounds: 8 });
+  });
+});

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BULL_INDEX, MAX_TARGET_INDEX, canBackOutLastTurn, createGame, getPastBullNumber, getRoundLeaders, getTargetLabel,
-  mergeGameState, processDarts, resultRecordId, voidedRecordIds,
+  BULL_INDEX, MAX_TARGET_INDEX, canBackOutLastTurn, createGame, getFinalStats, getPastBullNumber, getPlayerMarks,
+  getPlayoffStats, getRoundLeaders, getTargetLabel, mergeGameState, playoffLogKey, processDarts, resultRecordId,
+  voidedRecordIds,
 } from './gameLogic.js';
 
 function startRound(names, round = 5) {
@@ -383,7 +384,8 @@ describe('mergeGameState going back up after Bull', () => {
       expect(merged.finalWinners).toEqual([1]);
       expect(merged.legsWonMap.B).toBe(1);
       expect(merged.legsWonMap.A).toBeUndefined();
-      expect(merged.finalStats.marksMap.B).toBe(21);
+      expect(merged.finalStats.marksMap.B).toBe(24);
+      expect(merged.finalStats.marksMap.A).toBe(22);
     }
   });
 
@@ -448,5 +450,89 @@ describe('mergeGameState with a phone on an older version', () => {
     const oldPhone = { ...oldPlayoff(closeBull(closeBullUpTo(base, 0, 2), 1)), playoffScores: { 1: 2 }, playoffSubmitted: { 1: true } };
 
     expect(mergeGameState(newPhone, oldPhone).view).toBe('playoff');
+  });
+});
+
+describe('marks after Bull', () => {
+  const finished = targetIndex => ({ name: 'A', finished: true, finishedRound: 9, targetIndex });
+
+  it('counts every mark on the way back up', () => {
+    expect(getPlayerMarks(finished(BULL_INDEX + 1))).toBe(21);
+    expect(getPlayerMarks(finished(BULL_INDEX + 2))).toBe(22);
+    expect(getPlayerMarks(finished(BULL_INDEX + 4))).toBe(24);
+  });
+
+  it('counts at least 21 for a player who closed Bull in an older version', () => {
+    expect(getPlayerMarks(finished(BULL_INDEX))).toBe(21);
+    expect(getPlayerMarks({ name: 'A', finished: true })).toBe(21);
+  });
+
+  it('still counts a player who has not closed Bull by where they are', () => {
+    expect(getPlayerMarks({ name: 'A', targetIndex: 7 })).toBe(7);
+  });
+});
+
+describe('tie-breaker stats', () => {
+  function playoffGame() {
+    const game = startRound(['A', 'B', 'C'], 9);
+    return {
+      ...game,
+      view: 'playoff',
+      playoffPlayers: [0, 1],
+      players: game.players.map((p, i) => (i < 2 ? { ...p, finished: true, finishedRound: 9, targetIndex: BULL_INDEX + 1, darts: 27 } : p)),
+    };
+  }
+
+  function logThrow(game, idx, marks, darts = 3) {
+    return { ...game, playoffLog: { ...game.playoffLog, [playoffLogKey(game, idx)]: { marks, darts } } };
+  }
+
+  it('adds tie-breaker marks, darts and rounds to the players in it', () => {
+    let game = playoffGame();
+    game = logThrow(game, 0, 4);
+    game = logThrow(game, 1, 4, 6);
+    game = { ...game, playoffRound: 2 };
+    game = logThrow(game, 0, 5);
+    game = logThrow(game, 1, 2);
+
+    expect(getPlayoffStats(game)).toEqual({
+      0: { marks: 9, darts: 6, rounds: 2 },
+      1: { marks: 6, darts: 9, rounds: 2 },
+    });
+    const stats = getFinalStats(game);
+    expect(stats.marksMap).toMatchObject({ A: 30, B: 27, C: 20 });
+    expect(stats.dartsMap).toMatchObject({ A: 33, B: 36, C: 12 });
+    expect(stats.roundsMap).toMatchObject({ A: 11, B: 11, C: 8 });
+  });
+
+  it('leaves out throws from before a backout', () => {
+    let game = logThrow(playoffGame(), 0, 4);
+    game = { ...game, backout: { playerIndex: 2, timestamp: 5000 } };
+    game = logThrow(game, 0, 1);
+
+    expect(getPlayoffStats(game)).toEqual({ 0: { marks: 1, darts: 3, rounds: 1 } });
+  });
+
+  it("combines both phones' tie-breaker throws, whichever arrives first", () => {
+    const base = playoffGame();
+    const phoneA = logThrow(base, 0, 4);
+    const phoneB = logThrow(base, 1, 3);
+
+    for (const merged of [mergeGameState(phoneA, phoneB), mergeGameState(phoneB, phoneA)]) {
+      expect(getPlayoffStats(merged)).toEqual({
+        0: { marks: 4, darts: 3, rounds: 1 },
+        1: { marks: 3, darts: 3, rounds: 1 },
+      });
+    }
+  });
+
+  it('takes the backed-out copy of the log over one from before the backout', () => {
+    const base = playoffGame();
+    const before = logThrow(base, 0, 4);
+    const backedOut = { ...base, backout: { playerIndex: 0, timestamp: 9000 }, playoffLog: {} };
+
+    for (const merged of [mergeGameState(before, backedOut), mergeGameState(backedOut, before)]) {
+      expect(getPlayoffStats(merged)).toEqual({});
+    }
   });
 });

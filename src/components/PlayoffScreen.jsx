@@ -104,7 +104,7 @@ export default function PlayoffScreen({
         setAccumulatedScore(finalScore);
         setDarts([]);
         if (typeof onPlayoffSubmit === 'function') {
-          onPlayoffSubmit(selectedIdx, finalScore);
+          onPlayoffSubmit(selectedIdx, finalScore, (extraSets + 1) * 3);
         }
       }
     }

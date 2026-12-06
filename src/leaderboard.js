@@ -299,7 +299,7 @@ if (typeof window !== 'undefined' && import.meta.env?.MODE !== 'test') {
  * Record a completed game's stats for every logged player.
  * Deduplicates by gameId so each device records the game exactly once.
  */
-export function recordGame(players, winnerIndices, totalRounds, marksPerPlayer, dartsPerPlayer, gameId) {
+export function recordGame(players, winnerIndices, totalRounds, marksPerPlayer, dartsPerPlayer, gameId, roundsPerPlayer) {
   if (!players || !Array.isArray(players) || !winnerIndices || !Array.isArray(winnerIndices) || winnerIndices.length === 0) {
     return;
   }
@@ -323,13 +323,13 @@ export function recordGame(players, winnerIndices, totalRounds, marksPerPlayer, 
       data.players[name] = { wins: 0, games: [] };
     }
     const isWinner = winnerIndices.includes(i);
-    const marks = player.finished ? 21 : (marksPerPlayer?.[name] ?? getPlayerMarks(player));
+    const marks = marksPerPlayer?.[name] ?? getPlayerMarks(player);
     const darts = dartsPerPlayer?.[name] ?? 0;
     const perfects = player.perfectCount ?? 0;
 
-    const pRounds = player.finished
+    const pRounds = roundsPerPlayer?.[name] ?? (player.finished
       ? (player.finishedRound ?? totalRounds)
-      : (player.roundCompleted || totalRounds);
+      : (player.roundCompleted || totalRounds));
 
     data.players[name].games.push({
       gameId: gId,

@@ -10,7 +10,7 @@ import ScoringScreen from './components/ScoringScreen.jsx';
 import PlayoffScreen from './components/PlayoffScreen.jsx';
 import LeaderboardView from './components/Leaderboard.jsx';
 
-import { BULL_INDEX, createGame, mergeGameState, getPlayerMarks, getPastBullNumber, getRoundLeaders, resultRecordId, voidedRecordIds } from './gameLogic.js';
+import { BULL_INDEX, createGame, mergeGameState, getFinalStats, getPlayerMarks, getPastBullNumber, getRoundLeaders, playoffLogKey, resultRecordId, voidedRecordIds } from './gameLogic.js';
 import { useGameSync } from './useGameSync.js';
 import { setVersionRoom } from './version.js';
 import { getSavedName, forgetName, refreshLoggedUserPresence } from './auth.js';
@@ -195,7 +195,8 @@ export default function App() {
             mergedGame.finalStats?.rounds ?? mergedGame.round ?? 1,
             mergedGame.finalStats?.marksMap ?? {},
             mergedGame.finalStats?.dartsMap ?? {},
-            resultRecordId(mergedGame)
+            resultRecordId(mergedGame),
+            mergedGame.finalStats?.roundsMap
           );
         }
       }
@@ -293,7 +294,7 @@ export default function App() {
       const players = prev.players.map((p, i) => {
         if (i !== scoringPlayerIdx) return p;
         const playerFinished = p.finished || isFinished;
-        const playerMarks = playerFinished ? BULL_INDEX + 1 : newTargetIndex;
+        const playerMarks = playerFinished ? Math.max(BULL_INDEX + 1, newTargetIndex) : newTargetIndex;
         return {
           ...p,
           targetIndex: newTargetIndex,
@@ -354,16 +355,9 @@ export default function App() {
             legsWon: nextLegsWonMap[p.name] || 0,
           }));
 
-          const marksMap = {};
-          const dartsMap = {};
-          const perfectsMap = {};
-          updatedPlayers.forEach(p => {
-            marksMap[p.name] = getPlayerMarks(p);
-            dartsMap[p.name] = p.darts ?? 0;
-            perfectsMap[p.name] = p.perfectCount ?? 0;
-          });
-          recordGame(updatedPlayers, [winnerIdx], prev.round, marksMap, dartsMap, resultRecordId(prev));
-          const fStats = { rounds: prev.round, marksMap, dartsMap, perfectsMap, legsWonMap: nextLegsWonMap };
+          const { marksMap, dartsMap, perfectsMap, roundsMap } = getFinalStats(prev, updatedPlayers);
+          recordGame(updatedPlayers, [winnerIdx], prev.round, marksMap, dartsMap, resultRecordId(prev), roundsMap);
+          const fStats = { rounds: prev.round, marksMap, dartsMap, perfectsMap, roundsMap, legsWonMap: nextLegsWonMap };
           nextView = 'winner';
           setFinalWinners([winnerIdx]);
           setFinalStats(fStats);
@@ -522,7 +516,7 @@ export default function App() {
     });
   }, []);
 
-  const handlePlayoffSubmit = useCallback((scoringPlayerIdx, score) => {
+  const handlePlayoffSubmit = useCallback((scoringPlayerIdx, score, darts = 3) => {
     setGame(prev => {
       if (!prev) return prev;
       const nextScores = { ...prev.playoffScores, [scoringPlayerIdx]: score };
@@ -534,6 +528,7 @@ export default function App() {
         ...prev,
         playoffScores: nextScores,
         playoffSubmitted: nextSubmitted,
+        playoffLog: { ...prev.playoffLog, [playoffLogKey(prev, scoringPlayerIdx)]: { marks: score, darts } },
       };
 
       const participants = updated.playoffPlayers || [];
@@ -556,18 +551,11 @@ export default function App() {
             legsWon: nextLegsWonMap[p.name] || 0,
           }));
 
-          const marksMap = {};
-          const dartsMap = {};
-          const perfectsMap = {};
-          updatedPlayers.forEach(p => {
-            marksMap[p.name] = getPlayerMarks(p);
-            dartsMap[p.name] = p.darts ?? 0;
-            perfectsMap[p.name] = p.perfectCount ?? 0;
-          });
+          const { marksMap, dartsMap, perfectsMap, roundsMap } = getFinalStats(updated, updatedPlayers);
           const regulationRounds = updated.players[winnerIdx]?.finishedRound ?? updated.round ?? 1;
-          recordGame(updatedPlayers, [winnerIdx], regulationRounds, marksMap, dartsMap, resultRecordId(updated));
+          recordGame(updatedPlayers, [winnerIdx], regulationRounds, marksMap, dartsMap, resultRecordId(updated), roundsMap);
 
-          const fStats = { rounds: regulationRounds, marksMap, dartsMap, perfectsMap, legsWonMap: nextLegsWonMap };
+          const fStats = { rounds: regulationRounds, marksMap, dartsMap, perfectsMap, roundsMap, legsWonMap: nextLegsWonMap };
           setFinalWinners([winnerIdx]);
           setFinalStats(fStats);
           setView('winner');
@@ -631,19 +619,12 @@ export default function App() {
         legsWon: nextLegsWonMap[p.name] || 0,
       }));
 
-      const marksMap = {};
-      const dartsMap = {};
-      const perfectsMap = {};
-      updatedPlayers.forEach(p => {
-        marksMap[p.name] = getPlayerMarks(p);
-        dartsMap[p.name] = p.darts ?? 0;
-        perfectsMap[p.name] = p.perfectCount ?? 0;
-      });
+      const { marksMap, dartsMap, perfectsMap, roundsMap } = getFinalStats(prev, updatedPlayers);
       const winnerIdx = winners[0];
       const regulationRounds = (winnerIdx !== undefined ? prev.players[winnerIdx]?.finishedRound : null) ?? prev.round ?? 1;
-      recordGame(updatedPlayers, winners, regulationRounds, marksMap, dartsMap, resultRecordId(prev));
+      recordGame(updatedPlayers, winners, regulationRounds, marksMap, dartsMap, resultRecordId(prev), roundsMap);
 
-      const fStats = { rounds: regulationRounds, marksMap, dartsMap, perfectsMap, legsWonMap: nextLegsWonMap };
+      const fStats = { rounds: regulationRounds, marksMap, dartsMap, perfectsMap, roundsMap, legsWonMap: nextLegsWonMap };
       setFinalWinners(winners);
       setFinalStats(fStats);
       setPlayoffScores(scores);
@@ -807,10 +788,11 @@ export default function App() {
           <p className="section-title" style={{ marginBottom: '0.75rem' }}>Final Player Results</p>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
             {game.players.map((p, idx) => {
-              const pMarks = p.finished ? 21 : (finalStats?.marksMap?.[p.name] ?? getPlayerMarks(p));
+              const pMarks = finalStats?.marksMap?.[p.name] ?? getPlayerMarks(p);
+              const pNumbers = Math.min(getPlayerMarks(p), BULL_INDEX + 1);
               const pPerfects = finalStats?.perfectsMap?.[p.name] ?? p.perfectCount ?? 0;
               const pLegs = p.legsWon ?? finalStats?.legsWonMap?.[p.name] ?? legsWonMap[p.name] ?? 0;
-              const pRounds = p.finished ? (p.finishedRound ?? rounds) : (p.roundCompleted || rounds);
+              const pRounds = finalStats?.roundsMap?.[p.name] ?? (p.finished ? (p.finishedRound ?? rounds) : (p.roundCompleted || rounds));
               const pMpr = pRounds > 0 ? (pMarks / pRounds).toFixed(2) : '—';
               const isWinner = finalWinners.includes(idx);
               return (
@@ -824,7 +806,7 @@ export default function App() {
                       <span className="final-stat-dot">•</span>
                       <span>{pRounds} {pRounds === 1 ? 'round' : 'rounds'}</span>
                       <span className="final-stat-dot">•</span>
-                      <span>{pMarks}/21 numbers</span>
+                      <span>{pNumbers}/21 numbers</span>
                       {getPastBullNumber(p) > 0 && (
                         <>
                           <span className="final-stat-dot">•</span>

@@ -123,11 +123,16 @@ export function nextPlayer(game) {
 /**
  * Returns the exact total marks scored by a player.
  * A player on targetIndex scored targetIndex marks (0 on 20, 6 on 14, 20 on Bull).
- * A player who closed Bull (finished) scored 21 marks (20 to reach Bull + 1 to close Bull).
+ * A player who closed Bull (finished) scored at least 21 marks (20 to reach Bull + 1 to
+ * close Bull), plus every mark on the way back up: a double Bull is 22, and going on to
+ * be on 4 is 24.
  */
 export function getPlayerMarks(player) {
   if (!player) return 0;
-  if (player.finished) return 21;
+  if (player.finished) {
+    const reached = Number.isFinite(player.targetIndex) ? Math.min(player.targetIndex, MAX_TARGET_INDEX) : 0;
+    return Math.max(BULL_INDEX + 1, reached);
+  }
   const baseMarks = Math.min(player.targetIndex ?? 0, BULL_INDEX);
   if (typeof player.marks === 'number' && player.marks > 0) {
     return Math.min(Math.max(player.marks, baseMarks), 20);
@@ -231,14 +236,7 @@ function resolveCompletedRound(game) {
   const legsWonMap = { ...game.legsWonMap, [winnerName]: (game.legsWonMap?.[winnerName] || 0) + 1 };
   const updatedPlayers = players.map(p => ({ ...p, legsWon: legsWonMap[p.name] || 0 }));
 
-  const marksMap = {};
-  const dartsMap = {};
-  const perfectsMap = {};
-  updatedPlayers.forEach(p => {
-    marksMap[p.name] = getPlayerMarks(p);
-    dartsMap[p.name] = p.darts ?? 0;
-    perfectsMap[p.name] = p.perfectCount ?? 0;
-  });
+  const { marksMap, dartsMap, perfectsMap, roundsMap } = getFinalStats(game, updatedPlayers);
 
   return {
     ...game,
@@ -246,7 +244,7 @@ function resolveCompletedRound(game) {
     players: updatedPlayers,
     view: 'winner',
     finalWinners: [winnerIdx],
-    finalStats: { rounds: round, marksMap, dartsMap, perfectsMap, legsWonMap },
+    finalStats: { rounds: round, marksMap, dartsMap, perfectsMap, roundsMap, legsWonMap },
     legsWonMap,
     legsBeforeResult: game.legsWonMap ?? {},
   };
@@ -265,6 +263,54 @@ export function canBackOutLastTurn(game, player) {
 }
 
 /** Identifies one recorded result of a game, so a result that gets backed out can be voided. */
+// Tie-breaker throws are logged per playoff round and player, so phones that hear about
+// them in any order agree. A backout starts the playoff again, so each entry also notes the
+// backout it came after, and entries from before the latest backout don't count.
+function playoffEpoch(game) {
+  return game?.backout?.timestamp ?? 0;
+}
+
+/** The key one player's tie-breaker throw is logged under. */
+export function playoffLogKey(game, playerIdx) {
+  return `${playoffEpoch(game)}|${game?.playoffRound ?? 1}|${playerIdx}`;
+}
+
+/** Each tie-breaker player's marks, darts and rounds in the current playoff, by player index. */
+export function getPlayoffStats(game) {
+  const epoch = String(playoffEpoch(game));
+  const stats = {};
+  Object.entries(game?.playoffLog ?? {}).forEach(([key, entry]) => {
+    const [entryEpoch, , idx] = key.split('|');
+    if (entryEpoch !== epoch || idx === undefined) return;
+    const s = stats[idx] ?? (stats[idx] = { marks: 0, darts: 0, rounds: 0 });
+    s.marks += Number(entry?.marks) || 0;
+    s.darts += Number(entry?.darts) || 0;
+    s.rounds += 1;
+  });
+  return stats;
+}
+
+/**
+ * Each player's marks, darts, perfects and rounds for the final results, counting the
+ * tie-breaker as extra rounds for the players in it.
+ */
+export function getFinalStats(game, players = game?.players ?? []) {
+  const playoff = getPlayoffStats(game);
+  const marksMap = {};
+  const dartsMap = {};
+  const perfectsMap = {};
+  const roundsMap = {};
+  players.forEach((p, idx) => {
+    const extra = playoff[idx] ?? { marks: 0, darts: 0, rounds: 0 };
+    const baseRounds = p.finished ? (p.finishedRound ?? game?.round ?? 1) : (p.roundCompleted || game?.round || 1);
+    marksMap[p.name] = getPlayerMarks(p) + extra.marks;
+    dartsMap[p.name] = (p.darts ?? 0) + extra.darts;
+    perfectsMap[p.name] = p.perfectCount ?? 0;
+    roundsMap[p.name] = baseRounds + extra.rounds;
+  });
+  return { marksMap, dartsMap, perfectsMap, roundsMap };
+}
+
 export function resultRecordId(game) {
   const seq = game?.resultSeq ?? 0;
   return seq > 0 ? `${game.gameId}#${seq}` : game?.gameId;
@@ -393,6 +439,10 @@ export function mergeGameState(localGame, remoteGame) {
   let playoffSubmitted;
   let playoffChoice;
   let playoffPlayers;
+  // Tie-breaker throws are only ever added, so both copies' logs combine.
+  const playoffLog = backoutSide
+    ? { ...backoutSide.playoffLog }
+    : { ...remoteGame.playoffLog, ...localGame.playoffLog };
   if (backoutSide) {
     playoffRound = backoutSide.playoffRound ?? 1;
     playoffScores = backoutSide.playoffScores || {};
@@ -445,6 +495,7 @@ export function mergeGameState(localGame, remoteGame) {
     playoffSubmitted,
     playoffNumber: playoffChoice.playoffNumber ?? null,
     playoffPlayers,
+    playoffLog,
     legsWonMap,
     legsBeforeResult,
     finalWinners,
