@@ -2,7 +2,9 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { publishNetworkRoomEvent, subscribeNetworkRoom } from '../networkSync.js';
 import {
   APP_VERSION,
+  autoUpdateIfIdle,
   createPeerTracker,
+  isMidGame,
   fetchLiveRelease,
   getVersionRoom,
   isNativeApp,
@@ -13,6 +15,7 @@ import {
 
 const LIVE_CHECK_MS = 2 * 60 * 1000;
 const ANNOUNCE_MS = 4000;
+const AUTO_UPDATE_CHECK_MS = 3000;
 
 /** Watches for a newer release on the website, and for other phones in the room on a different one. */
 function useLiveRelease() {
@@ -75,6 +78,17 @@ export default function VersionBanner() {
 
   const newest = Math.max(live?.version ?? 0, room.newest ?? 0);
   const native = isNativeApp();
+
+  // The website moves to a newer release by itself as soon as nobody is mid-turn. History
+  // and names are kept on the phone, so nothing is lost.
+  useEffect(() => {
+    if (native || newest <= APP_VERSION) return undefined;
+    if (autoUpdateIfIdle(newest)) return undefined;
+    const id = setInterval(() => {
+      if (autoUpdateIfIdle(newest)) clearInterval(id);
+    }, AUTO_UPDATE_CHECK_MS);
+    return () => clearInterval(id);
+  }, [native, newest]);
   let message = null;
   let action = null;
 
@@ -82,7 +96,9 @@ export default function VersionBanner() {
     if (native) {
       message = `Version ${newest} is out. This app is on ${APP_VERSION}, so play on the website until the app is updated.`;
     } else {
-      message = `Version ${newest} is out. You're on ${APP_VERSION}.`;
+      message = isMidGame()
+        ? `Version ${newest} is out. This phone will update when the game ends.`
+        : `Version ${newest} is out. You're on ${APP_VERSION}.`;
       action = { label: 'Reload', onClick: () => reloadToLatest(newest) };
     }
   } else if (room.older.length > 0) {

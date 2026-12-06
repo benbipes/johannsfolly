@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { APP_VERSION, createPeerTracker, formatReleaseDate, versionLabel } from './version.js';
+import { APP_VERSION, createPeerTracker, formatReleaseDate, shouldAutoUpdate, versionLabel } from './version.js';
 
 describe('versionLabel', () => {
   it('shows the release number and date', () => {
@@ -71,5 +71,33 @@ describe('createPeerTracker', () => {
     tracker.record({ type: 'game_state', senderId: 'ben', appVersion: 9 }, now + 1000);
 
     expect(tracker.summary(now + 1000).older).toEqual(['Ben']);
+  });
+});
+
+describe('shouldAutoUpdate', () => {
+  it('moves to a newer release from the lobby, a room or the results', () => {
+    ['lobby', 'room', 'winner', null].forEach(view => {
+      expect(shouldAutoUpdate({ newest: 12, current: 10, view })).toBe(true);
+    });
+  });
+
+  it("waits until the game ends so nobody's turn is interrupted", () => {
+    ['scoring', 'scoreboard', 'playoff'].forEach(view => {
+      expect(shouldAutoUpdate({ newest: 12, current: 10, view })).toBe(false);
+    });
+  });
+
+  it('does nothing when already on the newest release', () => {
+    expect(shouldAutoUpdate({ newest: 10, current: 10, view: 'lobby' })).toBe(false);
+    expect(shouldAutoUpdate({ newest: 9, current: 10, view: 'lobby' })).toBe(false);
+  });
+
+  it('reloads only once for a release, so a cached old page cannot loop', () => {
+    expect(shouldAutoUpdate({ newest: 12, current: 10, view: 'lobby', triedVersion: '12' })).toBe(false);
+    expect(shouldAutoUpdate({ newest: 13, current: 10, view: 'lobby', triedVersion: '12' })).toBe(true);
+  });
+
+  it('leaves the iPhone app alone, since only an app update can change it', () => {
+    expect(shouldAutoUpdate({ newest: 12, current: 10, view: 'lobby', native: true })).toBe(false);
   });
 });

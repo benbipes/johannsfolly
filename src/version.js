@@ -50,6 +50,49 @@ export async function fetchLiveRelease() {
   }
 }
 
+// Screens where a reload would interrupt someone's turn. Elsewhere a newer release loads by itself.
+const MID_GAME_VIEWS = ['scoring', 'scoreboard', 'playoff'];
+const AUTO_UPDATE_KEY = 'jf:auto_updated_to';
+
+/**
+ * Returns true if the website should reload itself to a newer release now: there is one, the
+ * phone isn't in the middle of a game, and it hasn't already reloaded for that release. That
+ * last check stops a loop while the old page is still cached.
+ */
+export function shouldAutoUpdate({ newest, current = APP_VERSION, view, triedVersion, native = false }) {
+  if (native || !Number.isFinite(newest) || newest <= current) return false;
+  if (MID_GAME_VIEWS.includes(view)) return false;
+  return String(triedVersion ?? '') !== String(newest);
+}
+
+function currentView() {
+  try {
+    return sessionStorage.getItem('jf:active_view');
+  } catch {
+    return null;
+  }
+}
+
+/** Returns true if this phone is in the middle of a game. */
+export function isMidGame() {
+  return MID_GAME_VIEWS.includes(currentView());
+}
+
+/** Reloads to a newer release if it's a good moment. Returns true if it reloaded. */
+export function autoUpdateIfIdle(newest) {
+  const view = currentView();
+  let triedVersion = null;
+  try {
+    triedVersion = sessionStorage.getItem(AUTO_UPDATE_KEY);
+  } catch { /* ignore */ }
+  if (!shouldAutoUpdate({ newest, view, triedVersion, native: isNativeApp() })) return false;
+  try {
+    sessionStorage.setItem(AUTO_UPDATE_KEY, String(newest));
+  } catch { /* ignore */ }
+  reloadToLatest(newest);
+  return true;
+}
+
 /** Reloads the site past any cached copy of the page. */
 export function reloadToLatest(version) {
   const url = new URL(window.location.href);
