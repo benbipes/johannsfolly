@@ -1,250 +1,261 @@
-// Native Browser WebSockets Sync for Johann's Folly
-// Zero external dependencies, zero Node.js polyfills, 100% browser native.
-
-const BROKERS = [
-  'wss://broker.emqx.io:8084/mqtt',
-  'wss://broker.hivemq.com:8884/mqtt',
-];
-
-const TOPIC_PRESENCE = 'jf/v1/lobby/presence';
-const TOPIC_ROOMS = 'jf/v1/lobby/rooms';
-const TOPIC_ROOM_PREFIX = 'jf/v1/room/';
-const TOPIC_LEADERBOARD = 'jf/v1/leaderboard';
-const OLD_ACCOUNT_TOPICS = ['jf/v1/accounts', 'jf/v2/accounts', 'jf/v3/accounts', 'jf/v4/accounts'];
-
-// Phones only see each other when they use the same broker, so every phone prefers the
-// first one and moves to the next only while it can't be reached.
-const RECONNECT_DELAY_MS = 4000;
-const RETRY_PRIMARY_MS = 120000;
+// Shares rooms, games and game history between phones through the Firebase Realtime Database.
+//
+// Every room message is stored under the room, one per phone and message type, so a phone
+// that joins late or wakes up from sleep reads where everyone is straight away instead of
+// waiting for the others to send again.
+import { initializeApp } from 'firebase/app';
+import {
+  browserLocalPersistence,
+  indexedDBLocalPersistence,
+  initializeAuth,
+  onAuthStateChanged,
+  signInAnonymously,
+} from 'firebase/auth';
+import {
+  getDatabase,
+  goOffline,
+  goOnline,
+  onChildAdded,
+  onChildChanged,
+  onDisconnect,
+  onValue,
+  ref,
+  remove,
+  serverTimestamp,
+  set,
+} from 'firebase/database';
+import { firebaseConfig } from './firebaseConfig.js';
+import { getSyncKey, onSyncKey } from './groupCode.js';
+import { DEVICE_ID } from './version.js';
 
 const PRESENCE_TTL_MS = 20000;
 const ROOM_TTL_MS = 20000;
+const RETRY_MS = 15000;
+// A phone that was away this long gets a fresh connection when it comes back, in case
+// the old one died while the phone slept.
+const RECONNECT_AFTER_HIDDEN_MS = 3000;
 
-let socket = null;
-let currentBrokerIdx = 0;
-let isConnected = false;
-let pingInterval = null;
-let reconnectTimer = null;
-let retryPrimaryTimer = null;
-let connectedThisSocket = false;
+/** How old a stored room message can be and still count. */
+export const MESSAGE_MAX_AGE_MS = {
+  game_state: 12 * 60 * 60 * 1000,
+  default: 30000,
+};
+// Messages older than this are deleted from the room when a phone reads them.
+const MESSAGE_DELETE_AFTER_MS = 24 * 60 * 60 * 1000;
+
+let db = null;
+let uid = null;
+let ready = false;
+let startRequested = false;
+let serverOffsetMs = 0;
+let hiddenAt = null;
+let retryTimer = null;
 
 const networkUsers = new Map();
 const networkRooms = new Map();
-const roomSubscribers = new Map();
-const leaderboardSubscribers = new Set();
+const roomSubscribers = new Map(); // roomCode -> Set(callback)
+const roomListeners = new Map(); // roomCode -> function that detaches it
+const historySubscribers = new Set();
+let detachHistory = null;
+let latestHistory = null;
 
-function encodeUtf8(str) {
-  return new TextEncoder().encode(str);
+const pendingWrites = new Map(); // path -> value, written once this phone may
+const lastGameState = new Map(); // path -> json last written
+const disconnectCleanup = new Set(); // paths removed when this phone disconnects
+
+/** Makes a string safe to use as a database key. */
+export function safeKey(text) {
+  return encodeURIComponent(String(text ?? '')).replace(/\./g, '%2E');
 }
 
-function decodeUtf8(bytes) {
-  return new TextDecoder().decode(bytes);
+function serverNow() {
+  return Date.now() + serverOffsetMs;
 }
 
-function sendPacket(bytes) {
-  if (socket && socket.readyState === WebSocket.OPEN) {
-    try { socket.send(bytes.buffer); } catch { /* ignore */ }
-  }
+/** Returns true if a stored room message is recent enough to act on. */
+export function isMessageFresh(type, sentAt, now) {
+  if (!Number.isFinite(sentAt)) return false;
+  const maxAge = MESSAGE_MAX_AGE_MS[type] ?? MESSAGE_MAX_AGE_MS.default;
+  return now - sentAt <= maxAge;
 }
 
-function sendConnect() {
-  const clientId = `jf_${Math.random().toString(36).slice(2, 10)}`;
-  const clientIdBytes = encodeUtf8(clientId);
-  const payloadLen = 2 + clientIdBytes.length;
-  const varHeader = [0x00, 0x04, 0x4d, 0x51, 0x54, 0x54, 0x04, 0x02, 0x00, 0x3c];
-  const packetLen = varHeader.length + payloadLen;
-
-  const packet = new Uint8Array(2 + packetLen);
-  packet[0] = 0x10; // CONNECT
-  packet[1] = packetLen;
-  packet.set(varHeader, 2);
-  packet[12] = (clientIdBytes.length >> 8) & 0xff;
-  packet[13] = clientIdBytes.length & 0xff;
-  packet.set(clientIdBytes, 14);
-  sendPacket(packet);
-}
-
-function sendSubscribe(topic) {
-  const topicBytes = encodeUtf8(topic);
-  const packetLen = 2 + 2 + topicBytes.length + 1;
-  const packet = new Uint8Array(2 + packetLen);
-  packet[0] = 0x82; // SUBSCRIBE
-  packet[1] = packetLen;
-  packet[2] = 0x00; packet[3] = 0x01;
-  packet[4] = (topicBytes.length >> 8) & 0xff;
-  packet[5] = topicBytes.length & 0xff;
-  packet.set(topicBytes, 6);
-  packet[6 + topicBytes.length] = 0x00;
-  sendPacket(packet);
-}
-
-function sendPublish(topic, payloadStr, retain = false) {
-  if (!isConnected) return;
-  const topicBytes = encodeUtf8(topic);
-  const payloadBytes = encodeUtf8(payloadStr);
-  const varHeaderLen = 2 + topicBytes.length;
-  const packetLen = varHeaderLen + payloadBytes.length;
-
-  let headerBytes = [retain ? 0x31 : 0x30];
-  let rem = packetLen;
-  do {
-    let digit = rem % 128;
-    rem = Math.floor(rem / 128);
-    if (rem > 0) digit |= 0x80;
-    headerBytes.push(digit);
-  } while (rem > 0);
-
-  const packet = new Uint8Array(headerBytes.length + packetLen);
-  packet.set(headerBytes, 0);
-  let idx = headerBytes.length;
-  packet[idx++] = (topicBytes.length >> 8) & 0xff;
-  packet[idx++] = topicBytes.length & 0xff;
-  packet.set(topicBytes, idx);
-  idx += topicBytes.length;
-  packet.set(payloadBytes, idx);
-  sendPacket(packet);
-}
-
-function handleIncomingMessage(bytes) {
-  if (bytes.length < 2) return;
-  const pktType = (bytes[0] >> 4) & 0x0f;
-
-  if (pktType === 2) {
-    isConnected = true;
-    connectedThisSocket = true;
-    if (currentBrokerIdx !== 0 && !retryPrimaryTimer) {
-      retryPrimaryTimer = setTimeout(() => {
-        retryPrimaryTimer = null;
-        reconnect(0);
-      }, RETRY_PRIMARY_MS);
-    }
-    sendSubscribe(TOPIC_PRESENCE);
-    sendSubscribe(TOPIC_ROOMS);
-    sendSubscribe(TOPIC_LEADERBOARD);
-    sendSubscribe(`${TOPIC_ROOM_PREFIX}+`);
-    // An empty retained message tells the broker to delete what it has stored.
-    OLD_ACCOUNT_TOPICS.forEach(topic => sendPublish(topic, '', true));
+function write(path, value, { removeOnDisconnect = false } = {}) {
+  if (!ready) {
+    pendingWrites.set(path, { value, removeOnDisconnect });
     return;
   }
+  const target = ref(db, path);
+  if (removeOnDisconnect && !disconnectCleanup.has(path)) {
+    disconnectCleanup.add(path);
+    onDisconnect(target).remove().catch(() => disconnectCleanup.delete(path));
+  }
+  const op = value === null ? remove(target) : set(target, value);
+  op.catch(() => {
+    lastGameState.delete(path);
+  });
+}
 
-  if (pktType === 3) {
-    let idx = 1;
-    let multiplier = 1;
-    let remLen = 0;
-    let digit;
-    do {
-      digit = bytes[idx++];
-      remLen += (digit & 0x7f) * multiplier;
-      multiplier *= 128;
-    } while ((digit & 0x80) !== 0 && idx < bytes.length);
+function flushPendingWrites() {
+  const writes = [...pendingWrites.entries()];
+  pendingWrites.clear();
+  writes.forEach(([path, { value, removeOnDisconnect }]) => write(path, value, { removeOnDisconnect }));
+}
 
-    if (idx + 2 > bytes.length) return;
-    const topicLen = (bytes[idx] << 8) | bytes[idx + 1];
-    idx += 2;
-    if (idx + topicLen > bytes.length) return;
-    const topic = decodeUtf8(bytes.subarray(idx, idx + topicLen));
-    idx += topicLen;
-    const payloadStr = decodeUtf8(bytes.subarray(idx));
+function scheduleRetry() {
+  if (retryTimer) return;
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    joinGroup();
+  }, RETRY_MS);
+}
 
+// Database listeners stop when the database refuses them, for example before the rules
+// are in place, so they're started again after a wait.
+function listen(path, onData, onRefused) {
+  return onValue(ref(db, path), onData, () => {
+    onRefused?.();
+    ready = false;
+    scheduleRetry();
+  });
+}
+
+function startListening() {
+  listen('presence', snapshot => {
+    networkUsers.clear();
+    snapshot.forEach(child => {
+      const data = child.val();
+      if (data?.username) {
+        networkUsers.set(child.key, { username: data.username, updatedAt: (data.sentAt ?? 0) - serverOffsetMs });
+      }
+    });
+  });
+
+  listen('rooms', snapshot => {
+    networkRooms.clear();
+    snapshot.forEach(child => {
+      const data = child.val();
+      if (data?.status === 'open') {
+        networkRooms.set(child.key, { code: data.code ?? child.key, updatedAt: (data.sentAt ?? 0) - serverOffsetMs });
+      }
+    });
+  });
+
+  if (historySubscribers.size > 0) attachHistory();
+  [...roomSubscribers.keys()].forEach(attachRoom);
+}
+
+function attachHistory() {
+  if (!ready || detachHistory) return;
+  detachHistory = listen('history', snapshot => {
+    latestHistory = snapshot.val() ?? {};
+    historySubscribers.forEach(cb => cb(latestHistory));
+  }, () => { detachHistory = null; });
+}
+
+function attachRoom(roomCode) {
+  if (!ready || roomListeners.has(roomCode)) return;
+  const roomRef = ref(db, `roomEvents/${safeKey(roomCode)}`);
+  const deliver = child => {
+    const data = child.val();
+    let msg;
     try {
-      const msg = JSON.parse(payloadStr);
-      if (topic === TOPIC_PRESENCE && msg.username) {
-        networkUsers.set(msg.username.toLowerCase(), {
-          username: msg.username,
-          updatedAt: msg.updatedAt ?? Date.now(),
-        });
-      } else if (topic === TOPIC_ROOMS && msg.code) {
-        if (msg.status === 'open') {
-          networkRooms.set(msg.code, {
-            code: msg.code,
-            status: 'open',
-            updatedAt: msg.updatedAt ?? Date.now(),
-          });
-        } else {
-          networkRooms.delete(msg.code);
-        }
-      } else if (topic === TOPIC_LEADERBOARD) {
-        leaderboardSubscribers.forEach(cb => cb(msg));
-      } else if (topic.startsWith(TOPIC_ROOM_PREFIX)) {
-        const roomCode = topic.slice(TOPIC_ROOM_PREFIX.length);
-        const callbacks = roomSubscribers.get(roomCode);
-        if (callbacks) {
-          callbacks.forEach(cb => cb(msg));
-        }
-      }
-    } catch { /* ignore */ }
-  }
+      msg = JSON.parse(data?.json);
+    } catch {
+      return;
+    }
+    const now = serverNow();
+    if (now - (data.sentAt ?? 0) > MESSAGE_DELETE_AFTER_MS) {
+      remove(child.ref).catch(() => {});
+      return;
+    }
+    if (!msg?.type || !isMessageFresh(msg.type, data.sentAt, now)) return;
+    roomSubscribers.get(roomCode)?.forEach(cb => cb(msg));
+  };
+  const refused = () => {
+    roomListeners.delete(roomCode);
+    ready = false;
+    scheduleRetry();
+  };
+  const stopAdded = onChildAdded(roomRef, deliver, refused);
+  const stopChanged = onChildChanged(roomRef, deliver, refused);
+  roomListeners.set(roomCode, () => {
+    stopAdded();
+    stopChanged();
+  });
 }
 
-function dropSocket() {
-  if (socket) {
-    socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
-    try { socket.close(); } catch { /* ignore */ }
-    socket = null;
-  }
-  isConnected = false;
-  clearInterval(pingInterval);
+function detachRoom(roomCode) {
+  roomListeners.get(roomCode)?.();
+  roomListeners.delete(roomCode);
 }
 
-// Closes the current connection and connects to the given broker after a short wait.
-function reconnect(brokerIdx) {
-  if (reconnectTimer) return;
-  dropSocket();
-  clearTimeout(retryPrimaryTimer);
-  retryPrimaryTimer = null;
-  reconnectTimer = setTimeout(() => {
-    reconnectTimer = null;
-    currentBrokerIdx = brokerIdx;
-    connectWebSocket(BROKERS[currentBrokerIdx]);
-  }, RECONNECT_DELAY_MS);
-}
-
-function handleSocketLost() {
-  // A connection that worked and then dropped goes back to the first broker, so the
-  // phones stay together. Only a broker that can't be reached is skipped.
-  const next = connectedThisSocket ? 0 : (currentBrokerIdx + 1) % BROKERS.length;
-  reconnect(next);
-}
-
-function connectWebSocket(url) {
-  connectedThisSocket = false;
+// Shows the database this phone knows the group code, then starts sharing.
+async function joinGroup() {
+  const syncKey = getSyncKey();
+  if (!db || !uid || !syncKey) return;
   try {
-    const ws = new WebSocket(url);
-    socket = ws;
-    ws.binaryType = 'arraybuffer';
-
-    ws.onopen = () => {
-      sendConnect();
-      clearInterval(pingInterval);
-      pingInterval = setInterval(() => {
-        if (socket && socket.readyState === WebSocket.OPEN) {
-          sendPacket(new Uint8Array([0xc0, 0x00]));
-        }
-      }, 20000);
-    };
-
-    ws.onmessage = (evt) => {
-      if (evt.data instanceof ArrayBuffer) {
-        handleIncomingMessage(new Uint8Array(evt.data));
-      }
-    };
-
-    ws.onerror = () => handleSocketLost();
-    ws.onclose = () => handleSocketLost();
+    await set(ref(db, `members/${uid}`), syncKey);
   } catch {
-    handleSocketLost();
+    scheduleRetry();
+    return;
   }
+  ready = true;
+  roomListeners.forEach(stop => stop());
+  roomListeners.clear();
+  detachHistory?.();
+  detachHistory = null;
+  startListening();
+  flushPendingWrites();
 }
 
+function watchVisibility() {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      hiddenAt = Date.now();
+      return;
+    }
+    const away = hiddenAt === null ? 0 : Date.now() - hiddenAt;
+    hiddenAt = null;
+    if (away >= RECONNECT_AFTER_HIDDEN_MS && db) {
+      goOffline(db);
+      goOnline(db);
+    }
+  });
+  window.addEventListener('online', () => {
+    if (!db) return;
+    goOffline(db);
+    goOnline(db);
+  });
+}
+
+/** Connects to Firebase. Safe to call more than once. */
 export function initNetworkSync() {
-  if (socket) return;
-  connectWebSocket(BROKERS[currentBrokerIdx]);
+  if (startRequested) return;
+  startRequested = true;
+
+  const app = initializeApp(firebaseConfig);
+  const auth = initializeAuth(app, { persistence: [indexedDBLocalPersistence, browserLocalPersistence] });
+  db = getDatabase(app);
+
+  onValue(ref(db, '.info/serverTimeOffset'), snapshot => {
+    serverOffsetMs = Number(snapshot.val()) || 0;
+  });
+
+  onAuthStateChanged(auth, user => {
+    if (!user) {
+      signInAnonymously(auth).catch(scheduleRetry);
+      return;
+    }
+    uid = user.uid;
+    joinGroup();
+  });
+
+  onSyncKey(() => joinGroup());
+  watchVisibility();
 }
 
-if (typeof window !== 'undefined') {
-  setTimeout(() => {
-    try { initNetworkSync(); } catch { /* ignore */ }
-  }, 100);
+if (typeof window !== 'undefined' && import.meta.env?.MODE !== 'test') {
+  try { initNetworkSync(); } catch { /* ignore */ }
 }
 
 function isFresh(updatedAt, ttlMs) {
@@ -254,36 +265,29 @@ function isFresh(updatedAt, ttlMs) {
 export function publishNetworkPresence(username) {
   const name = username?.trim();
   if (!name) return;
-  sendPublish(TOPIC_PRESENCE, JSON.stringify({ username: name, updatedAt: Date.now() }));
+  write(`presence/${safeKey(name.toLowerCase())}`, { username: name, sentAt: serverTimestamp() }, { removeOnDisconnect: true });
 }
 
 export function getNetworkLoggedUsers() {
-  const active = [];
-  for (const [key, data] of networkUsers.entries()) {
-    if (isFresh(data.updatedAt, PRESENCE_TTL_MS)) {
-      active.push(data.username);
-    } else {
-      networkUsers.delete(key);
-    }
-  }
-  return active;
+  return [...networkUsers.values()]
+    .filter(data => isFresh(data.updatedAt, PRESENCE_TTL_MS))
+    .map(data => data.username);
 }
 
 export function publishNetworkRoom(roomCode, status) {
   if (!roomCode) return;
-  sendPublish(TOPIC_ROOMS, JSON.stringify({ code: roomCode, status, updatedAt: Date.now() }));
+  const path = `rooms/${safeKey(roomCode)}`;
+  if (status === 'open') {
+    write(path, { code: roomCode, status, sentAt: serverTimestamp() }, { removeOnDisconnect: true });
+  } else {
+    write(path, null);
+  }
 }
 
 export function getNetworkOpenRooms() {
-  const open = [];
-  for (const [code, data] of networkRooms.entries()) {
-    if (data.status === 'open' && isFresh(data.updatedAt, ROOM_TTL_MS)) {
-      open.push({ code: data.code });
-    } else {
-      networkRooms.delete(code);
-    }
-  }
-  return open;
+  return [...networkRooms.values()]
+    .filter(data => isFresh(data.updatedAt, ROOM_TTL_MS))
+    .map(data => ({ code: data.code }));
 }
 
 export function subscribeNetworkRoom(roomCode, callback) {
@@ -292,29 +296,53 @@ export function subscribeNetworkRoom(roomCode, callback) {
     roomSubscribers.set(roomCode, new Set());
   }
   roomSubscribers.get(roomCode).add(callback);
+  attachRoom(roomCode);
   return () => {
     const subs = roomSubscribers.get(roomCode);
     if (subs) {
       subs.delete(callback);
-      if (subs.size === 0) roomSubscribers.delete(roomCode);
+      if (subs.size === 0) {
+        roomSubscribers.delete(roomCode);
+        detachRoom(roomCode);
+      }
     }
   };
 }
 
+/**
+ * Sends a message to everyone in the room. Each phone keeps one stored message of each type,
+ * so a newer one replaces the last. An unchanged game isn't sent again, since the stored one
+ * is still there for anyone who missed it.
+ */
 export function publishNetworkRoomEvent(roomCode, eventObj) {
-  if (!roomCode) return;
-  sendPublish(`${TOPIC_ROOM_PREFIX}${roomCode}`, JSON.stringify(eventObj));
+  if (!roomCode || !eventObj?.type) return;
+  const owner = uid ?? DEVICE_ID;
+  const path = `roomEvents/${safeKey(roomCode)}/${safeKey(`${owner}_${eventObj.type}`)}`;
+  const json = JSON.stringify({ senderId: DEVICE_ID, ...eventObj });
+  const isGame = eventObj.type === 'game_state';
+  if (isGame) {
+    if (lastGameState.get(path) === json) return;
+    lastGameState.set(path, json);
+  }
+  write(path, { json, sentAt: serverTimestamp() }, { removeOnDisconnect: !isGame });
 }
 
-export function publishNetworkLeaderboard(eventObj) {
-  sendPublish(TOPIC_LEADERBOARD, JSON.stringify(eventObj));
-}
-
-export function subscribeNetworkLeaderboard(callback) {
+/** Calls back with the stored game history now and whenever it changes. */
+export function subscribeHistory(callback) {
   if (typeof callback !== 'function') return () => {};
-  leaderboardSubscribers.add(callback);
-  return () => {
-    leaderboardSubscribers.delete(callback);
-  };
+  historySubscribers.add(callback);
+  if (latestHistory) callback(latestHistory);
+  attachHistory();
+  return () => historySubscribers.delete(callback);
 }
 
+/** Stores one player's result from one game. Results already stored are left alone. */
+export function saveHistoryRecord(key, record) {
+  write(`history/records/${safeKey(key)}`, record);
+}
+
+/** Marks a stored result as backed out, so every phone leaves it out. */
+export function saveVoidedRecord(recordId) {
+  if (!recordId) return;
+  write(`history/voided/${safeKey(recordId)}`, true);
+}

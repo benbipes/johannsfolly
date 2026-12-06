@@ -1,11 +1,15 @@
 import {
-  publishNetworkLeaderboard,
-  subscribeNetworkLeaderboard,
+  safeKey,
+  saveHistoryRecord,
+  saveVoidedRecord,
+  subscribeHistory,
 } from './networkSync.js';
 import { getPlayerMarks } from './gameLogic.js';
 
 const STORAGE_KEY = 'jf:leaderboard';
 const CHANNEL_NAME = 'jf:leaderboard';
+// Games kept on the phone for each player. The full history is stored online.
+const MAX_GAMES_PER_PLAYER = 1000;
 
 // Other names a player has used, in lowercase, mapped to the name to show.
 // Games stay stored under their original names, so a merge can be undone.
@@ -80,7 +84,9 @@ export function voidRecord(recordId) {
   data.voidedIds[recordId] = true;
   removeVoidedGames(data);
   saveRaw(data);
-  broadcastLeaderboardData();
+  sentVoided.add(recordId);
+  saveVoidedRecord(recordId);
+  historyChanged();
 }
 
 /**
@@ -142,8 +148,8 @@ export function mergeLeaderboardData(remoteData) {
       changed = true;
     }
 
-    if (localPlayer.games.length > 200) {
-      localPlayer.games = localPlayer.games.slice(-200);
+    if (localPlayer.games.length > MAX_GAMES_PER_PLAYER) {
+      localPlayer.games = localPlayer.games.slice(-MAX_GAMES_PER_PLAYER);
     }
   });
 
@@ -153,49 +159,119 @@ export function mergeLeaderboardData(remoteData) {
   return changed;
 }
 
-export function broadcastLeaderboardData() {
-  const data = loadRaw();
-  const payload = { type: 'leaderboard_sync', data };
-  try {
-    const ch = new BroadcastChannel(CHANNEL_NAME);
-    ch.postMessage(payload);
-    ch.close();
-  } catch { /* ignore */ }
-  publishNetworkLeaderboard(payload);
+const historyListeners = new Set();
+const sentRecords = new Set();
+const sentVoided = new Set();
+let latestOnline = null;
+
+/** Calls the listener whenever this phone's history changes. Returns a function that stops it. */
+export function onHistoryChange(listener) {
+  historyListeners.add(listener);
+  return () => historyListeners.delete(listener);
 }
 
-export function requestLeaderboardSync() {
-  const payload = { type: 'leaderboard_request' };
+function historyChanged() {
+  historyListeners.forEach(listener => listener());
   try {
     const ch = new BroadcastChannel(CHANNEL_NAME);
-    ch.postMessage(payload);
+    ch.postMessage({ type: 'history_changed' });
     ch.close();
   } catch { /* ignore */ }
-  publishNetworkLeaderboard(payload);
 }
 
-// Setup background listeners
-if (typeof window !== 'undefined') {
-  try {
-    const ch = new BroadcastChannel(CHANNEL_NAME);
-    ch.onmessage = (evt) => {
-      if (evt.data?.type === 'leaderboard_sync' && evt.data.data) {
-        mergeLeaderboardData(evt.data.data);
-      } else if (evt.data?.type === 'leaderboard_request') {
-        broadcastLeaderboardData();
-      }
-    };
-  } catch { /* ignore */ }
+/** The key one player's result from one game is stored under online. */
+export function historyRecordKey(name, game) {
+  return `${game.gameId || game.date}~${name}`;
+}
 
-  subscribeNetworkLeaderboard((msg) => {
-    if (msg?.type === 'leaderboard_sync' && msg.data) {
-      mergeLeaderboardData(msg.data);
-    } else if (msg?.type === 'leaderboard_request') {
-      broadcastLeaderboardData();
-    }
+// One player's result from one game, as it's stored online.
+function toRecord(name, game) {
+  const record = {
+    name,
+    date: game.date ?? '',
+    won: Boolean(game.won),
+    rounds: Number(game.rounds) || 0,
+    totalDarts: Number(game.totalDarts) || 0,
+    totalMarks: Number(game.totalMarks) || 0,
+    totalPerfects: Number(game.totalPerfects) || 0,
+  };
+  if (game.gameId) record.gameId = game.gameId;
+  return record;
+}
+
+function decodeKey(key) {
+  try {
+    return decodeURIComponent(key);
+  } catch {
+    return key;
+  }
+}
+
+/** Turns the history stored online into the shape this phone keeps it in. */
+export function historyFromOnline(online) {
+  const players = {};
+  const recordedIds = {};
+  Object.values(online?.records ?? {}).forEach(record => {
+    if (!record?.name) return;
+    const { name, ...game } = record;
+    if (!players[name]) players[name] = { wins: 0, games: [] };
+    players[name].games.push(game);
+    if (game.gameId) recordedIds[game.gameId] = true;
   });
+  Object.values(players).forEach(stats => {
+    stats.games.sort((a, b) => (a.date ?? '').localeCompare(b.date ?? ''));
+    stats.wins = stats.games.filter(g => g.won).length;
+  });
+  const voidedIds = {};
+  Object.keys(online?.voided ?? {}).forEach(key => { voidedIds[decodeKey(key)] = true; });
+  return { players, recordedIds, voidedIds };
+}
 
-  setTimeout(() => requestLeaderboardSync(), 1000);
+/** Results and backouts this phone has that aren't stored online yet. */
+export function historyToUpload(localData, online) {
+  const stored = new Set(Object.keys(online?.records ?? {}));
+  const voidedOnline = new Set(Object.keys(online?.voided ?? {}).map(decodeKey));
+  const voided = localData?.voidedIds ?? {};
+  const records = [];
+  Object.entries(localData?.players ?? {}).forEach(([name, stats]) => {
+    if (!name || !Array.isArray(stats?.games)) return;
+    stats.games.forEach(game => {
+      if (!game || (game.gameId && voided[game.gameId])) return;
+      const key = historyRecordKey(name, game);
+      if (!stored.has(safeKey(key))) records.push({ key, record: toRecord(name, game) });
+    });
+  });
+  return { records, voided: Object.keys(voided).filter(id => !voidedOnline.has(id)) };
+}
+
+function uploadMissing(online) {
+  const { records, voided } = historyToUpload(loadRaw(), online);
+  records.forEach(({ key, record }) => {
+    if (sentRecords.has(key)) return;
+    sentRecords.add(key);
+    saveHistoryRecord(key, record);
+  });
+  voided.forEach(id => {
+    if (sentVoided.has(id)) return;
+    sentVoided.add(id);
+    saveVoidedRecord(id);
+  });
+}
+
+// Takes in what's stored online, then sends up anything only this phone has, such as games
+// from before the history was stored online.
+function syncWithOnline(online) {
+  latestOnline = online ?? {};
+  if (mergeLeaderboardData(historyFromOnline(latestOnline))) historyChanged();
+  uploadMissing(latestOnline);
+}
+
+if (typeof window !== 'undefined' && import.meta.env?.MODE !== 'test') {
+  try {
+    const ch = new BroadcastChannel(CHANNEL_NAME);
+    ch.onmessage = () => historyListeners.forEach(listener => listener());
+  } catch { /* ignore */ }
+  subscribeHistory(syncWithOnline);
 }
 
 /**
@@ -244,13 +320,20 @@ export function recordGame(players, winnerIndices, totalRounds, marksPerPlayer, 
       totalPerfects: perfects,
     });
 
-    if (data.players[name].games.length > 200) {
-      data.players[name].games = data.players[name].games.slice(-200);
+    if (data.players[name].games.length > MAX_GAMES_PER_PLAYER) {
+      data.players[name].games = data.players[name].games.slice(-MAX_GAMES_PER_PLAYER);
     }
   });
 
   saveRaw(data);
-  broadcastLeaderboardData();
+  players.forEach(player => {
+    const game = data.players[player.name]?.games.find(g => g.gameId === gId);
+    if (!game) return;
+    const key = historyRecordKey(player.name, game);
+    sentRecords.add(key);
+    saveHistoryRecord(key, toRecord(player.name, game));
+  });
+  historyChanged();
 }
 
 /**
@@ -341,4 +424,24 @@ export async function saveHistoryBackup() {
   link.download = fileName;
   link.click();
   URL.revokeObjectURL(url);
+}
+
+/**
+ * Adds games from a saved history file to this phone and stores them online.
+ * Returns the number of games that were new to this phone, or null if the file isn't a history.
+ */
+export async function importHistoryFile(file) {
+  let data;
+  try {
+    data = JSON.parse(await file.text());
+  } catch {
+    return null;
+  }
+  if (!data?.players || typeof data.players !== 'object') return null;
+  const countGames = () => Object.values(loadRaw().players ?? {})
+    .reduce((n, stats) => n + (stats?.games?.length ?? 0), 0);
+  const before = countGames();
+  if (mergeLeaderboardData(data)) historyChanged();
+  if (latestOnline) uploadMissing(latestOnline);
+  return countGames() - before;
 }

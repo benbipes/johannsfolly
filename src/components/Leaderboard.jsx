@@ -1,6 +1,5 @@
-import { useState, useEffect } from 'react';
-import { getLeaderboard, saveHistoryBackup, requestLeaderboardSync } from '../leaderboard.js';
-import { subscribeNetworkLeaderboard } from '../networkSync.js';
+import { useState, useEffect, useRef } from 'react';
+import { getLeaderboard, importHistoryFile, onHistoryChange, saveHistoryBackup } from '../leaderboard.js';
 
 function fmt(n, decimals = 1) {
   return Number.isFinite(n) ? n.toFixed(decimals) : '—';
@@ -20,30 +19,34 @@ function relativeDate(isoString) {
 
 export default function Leaderboard({ onClose }) {
   const [entries, setEntries] = useState([]);
+  const [importMessage, setImportMessage] = useState('');
+  const fileInputRef = useRef(null);
 
   useEffect(() => {
     const refresh = () => setEntries(getLeaderboard());
     refresh();
-    requestLeaderboardSync();
-
-    const unsubscribeNet = subscribeNetworkLeaderboard(() => {
-      refresh();
-    });
-
-    let ch = null;
-    try {
-      ch = new BroadcastChannel('jf:leaderboard');
-      ch.onmessage = () => refresh();
-    } catch { /* ignore */ }
-
+    const stopWatching = onHistoryChange(refresh);
     const id = setInterval(refresh, 2000);
-
     return () => {
-      unsubscribeNet();
-      if (ch) ch.close();
+      stopWatching();
       clearInterval(id);
     };
   }, []);
+
+  async function handleImport(event) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    const added = await importHistoryFile(file);
+    if (added === null) {
+      setImportMessage("That file isn't a saved history.");
+    } else {
+      setImportMessage(added > 0
+        ? `Added ${added} game${added === 1 ? '' : 's'} from the file.`
+        : 'Every game in that file was already here.');
+      setEntries(getLeaderboard());
+    }
+  }
 
   return (
     <div className="screen">
@@ -131,6 +134,23 @@ export default function Leaderboard({ onClose }) {
           </div>
         </>
       )}
+
+      <div style={{ textAlign: 'center' }}>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="application/json,.json"
+          style={{ display: 'none' }}
+          onChange={handleImport}
+          aria-label="History file"
+        />
+        <button type="button" className="text-link-action" onClick={() => fileInputRef.current?.click()}>
+          📂 Load history file
+        </button>
+        {importMessage && (
+          <p role="status" style={{ color: 'var(--muted)', fontSize: '0.85rem', marginTop: '0.35rem' }}>{importMessage}</p>
+        )}
+      </div>
     </div>
   );
 }

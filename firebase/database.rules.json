@@ -1,0 +1,49 @@
+{
+  "rules": {
+    "members": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid",
+        ".validate": "newData.val() === '__SYNC_KEY__'"
+      }
+    },
+    "presence": {
+      ".read": "auth != null && root.child('members').child(auth.uid).val() === '__SYNC_KEY__'",
+      "$name": {
+        ".write": "auth != null && root.child('members').child(auth.uid).val() === '__SYNC_KEY__'",
+        ".validate": "newData.child('username').isString() && newData.child('username').val().length <= 40 && newData.child('sentAt').isNumber()"
+      }
+    },
+    "rooms": {
+      ".read": "auth != null && root.child('members').child(auth.uid).val() === '__SYNC_KEY__'",
+      "$code": {
+        ".write": "auth != null && root.child('members').child(auth.uid).val() === '__SYNC_KEY__'",
+        ".validate": "newData.child('code').isString() && newData.child('code').val().length <= 12 && newData.child('sentAt').isNumber()"
+      }
+    },
+    "roomEvents": {
+      "$code": {
+        ".read": "auth != null && root.child('members').child(auth.uid).val() === '__SYNC_KEY__'",
+        "$message": {
+          ".write": "auth != null && root.child('members').child(auth.uid).val() === '__SYNC_KEY__'",
+          ".validate": "newData.child('json').isString() && newData.child('json').val().length <= 200000 && newData.child('sentAt').isNumber()"
+        }
+      }
+    },
+    "history": {
+      ".read": "auth != null && root.child('members').child(auth.uid).val() === '__SYNC_KEY__'",
+      "records": {
+        "$record": {
+          ".write": "auth != null && root.child('members').child(auth.uid).val() === '__SYNC_KEY__' && !data.exists()",
+          ".validate": "newData.child('name').isString() && newData.child('name').val().length <= 40 && newData.child('rounds').isNumber() && newData.child('totalMarks').isNumber()"
+        }
+      },
+      "voided": {
+        "$record": {
+          ".write": "auth != null && root.child('members').child(auth.uid).val() === '__SYNC_KEY__' && !data.exists()",
+          ".validate": "newData.val() === true"
+        }
+      }
+    }
+  }
+}

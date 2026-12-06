@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { savePlayerName } from '../auth.js';
-import { getLeaderboard, requestLeaderboardSync } from '../leaderboard.js';
+import { getLeaderboard } from '../leaderboard.js';
 import logoImg from '../assets/logo.png';
 
 function getKnownNames() {
@@ -13,7 +13,6 @@ export default function NameScreen({ onDone }) {
   const [knownNames, setKnownNames] = useState(getKnownNames);
 
   useEffect(() => {
-    requestLeaderboardSync();
     const id = setInterval(() => setKnownNames(getKnownNames()), 2000);
     return () => clearInterval(id);
   }, []);

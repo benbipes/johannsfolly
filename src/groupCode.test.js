@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GROUP_CODE_HASH, isUnlocked, tryGroupCode } from './groupCode.js';
+import { GROUP_CODE_HASH, getSyncKey, isUnlocked, onSyncKey, tryGroupCode } from './groupCode.js';
 
 const hashBytes = Uint8Array.from(GROUP_CODE_HASH.match(/../g).map(pair => parseInt(pair, 16)));
 
@@ -37,6 +37,24 @@ describe('group code', () => {
     expect(isUnlocked()).toBe(true);
   });
 
+  it('saves a sync key for the database and tells the connection about it', async () => {
+    vi.stubGlobal('crypto', { subtle: { digest: async () => hashBytes.buffer } });
+    const heard = [];
+    const stop = onSyncKey(key => heard.push(key));
+
+    await tryGroupCode('any');
+    stop();
+
+    expect(getSyncKey()).toBe(GROUP_CODE_HASH);
+    expect(heard).toEqual([GROUP_CODE_HASH]);
+  });
+
+  it('asks a phone that entered the code before the sync key existed to enter it again', () => {
+    localStorage.setItem('jf:group_unlocked', GROUP_CODE_HASH);
+
+    expect(isUnlocked()).toBe(false);
+  });
+
   it('locks phones again when the code changes', () => {
     localStorage.setItem('jf:group_unlocked', 'hash-of-an-old-code');
 
@@ -56,6 +74,6 @@ describe('group code', () => {
 
     await tryGroupCode(' ab-c 1 ');
 
-    expect(seen).toEqual(['ABC1']);
+    expect(seen).toEqual(['ABC1', 'johanns-folly-sync:ABC1']);
   });
 });

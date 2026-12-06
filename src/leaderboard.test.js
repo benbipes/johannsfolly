@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  clearCacheKeepHistory, findKnownName, getLeaderboard, mergeLeaderboardData, recordGame, saveHistoryBackup, voidRecord,
+  clearCacheKeepHistory, findKnownName, getLeaderboard, historyFromOnline, historyRecordKey, historyToUpload,
+  importHistoryFile, mergeLeaderboardData, recordGame, saveHistoryBackup, voidRecord,
 } from './leaderboard.js';
+import { safeKey } from './networkSync.js';
 
 const HISTORY_KEY = 'jf:leaderboard';
 const history = {
@@ -232,5 +234,86 @@ describe('backed-out results', () => {
     mergeLeaderboardData(oldPhone);
 
     expect(entry('Alex').wins).toBe(1);
+  });
+});
+
+describe('history stored online', () => {
+  const online = {
+    records: {
+      [safeKey('g2~Ben')]: { name: 'Ben', gameId: 'g2', date: '2026-02-01', won: true, rounds: 8, totalDarts: 24, totalMarks: 21, totalPerfects: 1 },
+      [safeKey('g3~Ben')]: { name: 'Ben', gameId: 'g3', date: '2026-03-01', won: false, rounds: 9, totalDarts: 27, totalMarks: 12, totalPerfects: 0 },
+    },
+    voided: { [safeKey('g3')]: true },
+  };
+
+  it('reads stored results into the shape the phone keeps', () => {
+    const data = historyFromOnline(online);
+
+    expect(data.players.Ben.games.map(g => g.gameId)).toEqual(['g2', 'g3']);
+    expect(data.players.Ben.wins).toBe(1);
+    expect(data.recordedIds).toEqual({ g2: true, g3: true });
+    expect(data.voidedIds).toEqual({ g3: true });
+  });
+
+  it("adds other phones' games to this phone and leaves backed-out ones out", () => {
+    mergeLeaderboardData(historyFromOnline(online));
+
+    const ben = getLeaderboard().find(e => e.name === 'Ben');
+    expect(ben).toMatchObject({ games: 1, wins: 1 });
+  });
+
+  it('sends up games only this phone has', () => {
+    const upload = historyToUpload(JSON.parse(localStorage.getItem(HISTORY_KEY)), online);
+
+    expect(upload.records).toEqual([{
+      key: 'g1~Alex',
+      record: { name: 'Alex', gameId: 'g1', date: '2026-01-01', won: true, rounds: 10, totalDarts: 0, totalMarks: 21, totalPerfects: 0 },
+    }]);
+  });
+
+  it('has nothing to send once everything is stored', () => {
+    const local = JSON.parse(localStorage.getItem(HISTORY_KEY));
+    const stored = { records: { [safeKey(historyRecordKey('Alex', local.players.Alex.games[0]))]: {} } };
+
+    expect(historyToUpload(local, stored)).toEqual({ records: [], voided: [] });
+  });
+
+  it('sends up backouts the database has not heard about, and not their games', () => {
+    recordGame([{ name: 'Alex' }, { name: 'Ben' }], [0], 9, {}, {}, 'g9');
+    voidRecord('g9');
+
+    const upload = historyToUpload(JSON.parse(localStorage.getItem(HISTORY_KEY)), {});
+
+    expect(upload.voided).toEqual(['g9']);
+    expect(upload.records.some(r => r.record.gameId === 'g9')).toBe(false);
+  });
+
+  it('stores names with dots and other special characters under a safe key', () => {
+    const key = safeKey(historyRecordKey('J.R.', { gameId: 'g1' }));
+
+    expect(key).not.toMatch(/[.#$[\]/]/);
+  });
+});
+
+describe('importHistoryFile', () => {
+  const fileOf = data => ({ text: async () => (typeof data === 'string' ? data : JSON.stringify(data)) });
+
+  it('adds games from a saved history and counts the new ones', async () => {
+    const saved = {
+      players: {
+        Alex: { games: [{ gameId: 'g1', date: '2026-01-01', won: true, rounds: 10, totalMarks: 21 }] },
+        Kate: { games: [{ gameId: 'g5', date: '2026-05-01', won: true, rounds: 7, totalMarks: 21 }] },
+      },
+      recordedIds: { g1: true, g5: true },
+    };
+
+    expect(await importHistoryFile(fileOf(saved))).toBe(1);
+    expect(getLeaderboard().map(e => e.name).sort()).toEqual(['Alex', 'Kate']);
+    expect(await importHistoryFile(fileOf(saved))).toBe(0);
+  });
+
+  it('turns away a file that is not a saved history', async () => {
+    expect(await importHistoryFile(fileOf('not json'))).toBeNull();
+    expect(await importHistoryFile(fileOf({ hello: 1 }))).toBeNull();
   });
 });
