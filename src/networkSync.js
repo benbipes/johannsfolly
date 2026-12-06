@@ -1,4 +1,6 @@
 // Shares rooms, games and game history between phones through the Firebase Realtime Database.
+// Everything is also sent over the older MQTT connection (mqttSync.js), so phones that
+// haven't updated yet can still play with this one.
 //
 // Every room message is stored under the room, one per phone and message type, so a phone
 // that joins late or wakes up from sleep reads where everyone is straight away instead of
@@ -27,6 +29,7 @@ import {
 import { firebaseConfig } from './firebaseConfig.js';
 import { getSyncKey, onSyncKey } from './groupCode.js';
 import { DEVICE_ID } from './version.js';
+import * as olderPhones from './mqttSync.js';
 
 const PRESENCE_TTL_MS = 20000;
 const ROOM_TTL_MS = 20000;
@@ -266,12 +269,17 @@ export function publishNetworkPresence(username) {
   const name = username?.trim();
   if (!name) return;
   write(`presence/${safeKey(name.toLowerCase())}`, { username: name, sentAt: serverTimestamp() }, { removeOnDisconnect: true });
+  olderPhones.publishNetworkPresence(name);
 }
 
 export function getNetworkLoggedUsers() {
-  return [...networkUsers.values()]
+  const names = new Map();
+  [...networkUsers.values()]
     .filter(data => isFresh(data.updatedAt, PRESENCE_TTL_MS))
-    .map(data => data.username);
+    .map(data => data.username)
+    .concat(olderPhones.getNetworkLoggedUsers())
+    .forEach(name => names.set(name.toLowerCase(), name));
+  return [...names.values()];
 }
 
 export function publishNetworkRoom(roomCode, status) {
@@ -282,12 +290,15 @@ export function publishNetworkRoom(roomCode, status) {
   } else {
     write(path, null);
   }
+  olderPhones.publishNetworkRoom(roomCode, status);
 }
 
 export function getNetworkOpenRooms() {
-  return [...networkRooms.values()]
-    .filter(data => isFresh(data.updatedAt, ROOM_TTL_MS))
-    .map(data => ({ code: data.code }));
+  const codes = new Set([
+    ...[...networkRooms.values()].filter(data => isFresh(data.updatedAt, ROOM_TTL_MS)).map(data => data.code),
+    ...olderPhones.getNetworkOpenRooms().map(room => room.code),
+  ]);
+  return [...codes].map(code => ({ code }));
 }
 
 export function subscribeNetworkRoom(roomCode, callback) {
@@ -297,7 +308,9 @@ export function subscribeNetworkRoom(roomCode, callback) {
   }
   roomSubscribers.get(roomCode).add(callback);
   attachRoom(roomCode);
+  const stopOlder = olderPhones.subscribeNetworkRoom(roomCode, callback);
   return () => {
+    stopOlder();
     const subs = roomSubscribers.get(roomCode);
     if (subs) {
       subs.delete(callback);
@@ -319,6 +332,7 @@ export function publishNetworkRoomEvent(roomCode, eventObj) {
   const owner = uid ?? DEVICE_ID;
   const path = `roomEvents/${safeKey(roomCode)}/${safeKey(`${owner}_${eventObj.type}`)}`;
   const json = JSON.stringify({ senderId: DEVICE_ID, ...eventObj });
+  olderPhones.publishNetworkRoomEvent(roomCode, eventObj);
   const isGame = eventObj.type === 'game_state';
   if (isGame) {
     if (lastGameState.get(path) === json) return;
@@ -346,3 +360,7 @@ export function saveVoidedRecord(recordId) {
   if (!recordId) return;
   write(`history/voided/${safeKey(recordId)}`, true);
 }
+
+/** Shares history with phones on versions from before it was stored online. */
+export const publishOlderPhonesHistory = olderPhones.publishNetworkLeaderboard;
+export const subscribeOlderPhonesHistory = olderPhones.subscribeNetworkLeaderboard;

@@ -1,8 +1,10 @@
 import {
+  publishOlderPhonesHistory,
   safeKey,
   saveHistoryRecord,
   saveVoidedRecord,
   subscribeHistory,
+  subscribeOlderPhonesHistory,
 } from './networkSync.js';
 import { getPlayerMarks } from './gameLogic.js';
 
@@ -87,6 +89,7 @@ export function voidRecord(recordId) {
   sentVoided.add(recordId);
   saveVoidedRecord(recordId);
   historyChanged();
+  shareWithOlderPhones();
 }
 
 /**
@@ -266,12 +269,30 @@ function syncWithOnline(online) {
   uploadMissing(latestOnline);
 }
 
+// Phones on versions from before the history was stored online share it phone to phone.
+// This phone answers them, and stores anything they have that the online copy doesn't.
+function shareWithOlderPhones() {
+  publishOlderPhonesHistory({ type: 'leaderboard_sync', data: loadRaw() });
+}
+
+/** Takes in history shared by a phone on an older version. */
+export function receiveFromOlderPhone(msg) {
+  if (msg?.type === 'leaderboard_request') {
+    shareWithOlderPhones();
+  } else if (msg?.type === 'leaderboard_sync' && msg.data) {
+    if (mergeLeaderboardData(msg.data)) historyChanged();
+    if (latestOnline) uploadMissing(latestOnline);
+  }
+}
+
 if (typeof window !== 'undefined' && import.meta.env?.MODE !== 'test') {
   try {
     const ch = new BroadcastChannel(CHANNEL_NAME);
     ch.onmessage = () => historyListeners.forEach(listener => listener());
   } catch { /* ignore */ }
   subscribeHistory(syncWithOnline);
+  subscribeOlderPhonesHistory(receiveFromOlderPhone);
+  setTimeout(() => publishOlderPhonesHistory({ type: 'leaderboard_request' }), 1000);
 }
 
 /**
@@ -334,6 +355,7 @@ export function recordGame(players, winnerIndices, totalRounds, marksPerPlayer, 
     saveHistoryRecord(key, toRecord(player.name, game));
   });
   historyChanged();
+  shareWithOlderPhones();
 }
 
 /**
