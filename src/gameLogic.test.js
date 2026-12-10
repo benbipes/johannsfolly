@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BULL_INDEX, MAX_TARGET_INDEX, canBackOutLastTurn, createGame, getFinalStats, getPastBullNumber, getPlayerMarks,
-  getPlayoffStats, getRoundLeaders, getTargetLabel, mergeGameState, playoffLogKey, processDarts, resultRecordId,
-  voidedRecordIds,
+  BULL_INDEX, CLOSED_INDEX, MAX_TARGET_INDEX, canBackOutLastTurn, createGame, gameTypeOf, getFinalStats,
+  getPastBullNumber, getPlayerMarks, getPlayoffStats, getRoundLeaders, getStandingsLabel, getTargetLabel,
+  mergeGameState, playoffLogKey, processDarts, resultRecordId, startingPlayoff, voidedRecordIds,
 } from './gameLogic.js';
 
 function startRound(names, round = 5) {
@@ -534,5 +534,135 @@ describe('tie-breaker stats', () => {
     for (const merged of [mergeGameState(before, backedOut), mergeGameState(backedOut, before)]) {
       expect(getPlayoffStats(merged)).toEqual({});
     }
+  });
+});
+
+describe('Cricket', () => {
+  const at = (targetIndex, extra = {}) => ({ targetIndex, ...extra });
+  const throwAt = (targetIndex, darts) => processDarts(at(targetIndex), darts, 'playoff', 'cricket');
+
+  it('goes 20, 19, 18, 17, 16, 15 and Bull, 3 marks each', () => {
+    expect([0, 2, 3, 6, 9, 12, 15, 17, 18, 20].map(i => getTargetLabel(i, 'cricket')))
+      .toEqual([20, 20, 19, 18, 17, 16, 15, 15, 'Bull', 'Bull']);
+    expect(getStandingsLabel(4, 'cricket')).toBe('19 /');
+    expect(getStandingsLabel(5, 'cricket')).toBe('19 X');
+    expect(getStandingsLabel(6, 'cricket')).toBe('18');
+  });
+
+  it('closes a number with a triple and wastes marks past what it needs', () => {
+    expect(throwAt(0, ['triple', 'miss', 'miss']).newTargetIndex).toBe(3);
+    // 20 needs 1 more, so a triple 20 closes it and the 2 extra marks don't go to 19.
+    const result = throwAt(2, ['triple', 'single', 'single']);
+    expect(result.newTargetIndex).toBe(5);
+    expect(result.isPerfect).toBe(true);
+  });
+
+  it('has a player throw at the next number as soon as one closes', () => {
+    expect(throwAt(0, ['triple', 'triple', 'triple']).newTargetIndex).toBe(9);
+  });
+
+  it('counts a double Bull as 2 and closes Bull at 3 marks', () => {
+    const closing = throwAt(18, ['double', 'single', 'miss']);
+    expect(closing.newTargetIndex).toBe(CLOSED_INDEX);
+    expect(closing.hitBull).toBe(true);
+    expect(closing.isPerfect).toBe(false);
+    // Needing 1, a double Bull closes it and its second mark is wasted.
+    expect(throwAt(20, ['double']).newTargetIndex).toBe(CLOSED_INDEX);
+  });
+
+  it('keeps counting bulls after Bull is closed', () => {
+    const result = throwAt(20, ['single', 'double', 'single']);
+    expect(result.newTargetIndex).toBe(CLOSED_INDEX + 3);
+    expect(result.isPerfect).toBe(true);
+    expect(getPastBullNumber({ targetIndex: CLOSED_INDEX + 3, finished: true }, 'cricket')).toBe(3);
+  });
+
+  it('counts only the marks that went toward closing, plus bulls after', () => {
+    expect(getPlayerMarks(at(7), 'cricket')).toBe(7);
+    expect(getPlayerMarks(at(CLOSED_INDEX, { finished: true }), 'cricket')).toBe(21);
+    expect(getPlayerMarks(at(CLOSED_INDEX + 2, { finished: true }), 'cricket')).toBe(23);
+  });
+
+  it('gives the round to whoever hit the most bulls after closing', () => {
+    const players = [
+      at(CLOSED_INDEX + 1, { finished: true }),
+      at(CLOSED_INDEX + 3, { finished: true }),
+      at(12),
+    ];
+    expect(getRoundLeaders(players, 'cricket')).toEqual([1]);
+    expect(getRoundLeaders([at(CLOSED_INDEX, { finished: true }), at(CLOSED_INDEX, { finished: true })], 'cricket'))
+      .toEqual([0, 1]);
+  });
+
+  function cricketRound(round = 6) {
+    const game = createGame(['A', 'B', 'C'], {}, 'playoff', 'cricket');
+    return {
+      ...game,
+      round,
+      view: 'scoring',
+      finalWinners: [],
+      players: game.players.map(p => ({ ...p, targetIndex: 19, darts: 15, roundCompleted: round - 1 })),
+    };
+  }
+
+  function finish(game, idx, bullsAfter) {
+    return {
+      ...game,
+      players: game.players.map((p, i) => (i === idx
+        ? { ...p, targetIndex: CLOSED_INDEX + bullsAfter, finished: true, finishedRound: game.round, roundCompleted: game.round, darts: p.darts + 3 }
+        : p)),
+    };
+  }
+
+  function score(game, idx) {
+    return {
+      ...game,
+      players: game.players.map((p, i) => (i === idx ? { ...p, roundCompleted: game.round, darts: p.darts + 3 } : p)),
+    };
+  }
+
+  it('remembers the game it is', () => {
+    expect(createGame(['A'], {}, 'playoff', 'cricket').gameType).toBe('cricket');
+    expect(gameTypeOf(createGame(['A']))).toBe('folly');
+    expect(gameTypeOf({})).toBe('folly');
+  });
+
+  it('declares the player with more bulls after closing the winner, whichever turn arrives first', () => {
+    const base = cricketRound();
+    const phoneA = finish(score(base, 2), 0, 1);
+    const phoneB = finish(base, 1, 2);
+
+    for (const merged of [mergeGameState(phoneA, phoneB), mergeGameState(phoneB, phoneA)]) {
+      expect(merged.gameType).toBe('cricket');
+      expect(merged.view).toBe('winner');
+      expect(merged.finalWinners).toEqual([1]);
+      expect(merged.finalStats.marksMap).toMatchObject({ A: 22, B: 23, C: 19 });
+    }
+  });
+
+  it('sends players still tied straight to a bulls throw-off', () => {
+    const base = cricketRound();
+    const phoneA = finish(score(base, 2), 0, 1);
+    const phoneB = finish(base, 1, 1);
+
+    for (const merged of [mergeGameState(phoneA, phoneB), mergeGameState(phoneB, phoneA)]) {
+      expect(merged.view).toBe('playoff');
+      expect(merged.playoffPlayers).toEqual([0, 1]);
+      expect(merged.playoffStyle).toBe('bulls');
+      expect(merged.playoffNumber).toBe('Bull');
+    }
+  });
+
+  it('adds throw-off bulls to MPR, as in Johann\'s Folly', () => {
+    let game = finish(finish(score(cricketRound(), 2), 0, 0), 1, 0);
+    game = { ...game, view: 'playoff', playoffPlayers: [0, 1], playoffStyle: 'bulls', playoffNumber: 'Bull' };
+    game = { ...game, playoffLog: { [playoffLogKey(game, 0)]: { marks: 2, darts: 3 } } };
+
+    expect(getFinalStats(game).marksMap).toMatchObject({ A: 23, B: 21 });
+    expect(getFinalStats(game).roundsMap).toMatchObject({ A: 7, B: 6 });
+  });
+
+  it("leaves Johann's Folly playoffs for the players to choose", () => {
+    expect(startingPlayoff(createGame(['A']))).toEqual({ playoffStyle: null, playoffNumber: null });
   });
 });

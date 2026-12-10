@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BULL_INDEX, getTargetLabel, getPastBullNumber, getPlayerMarks } from '../gameLogic.js';
+import { CLOSED_INDEX, gameTypeOf, getPastBullNumber, getPlayerMarks, getStandingsLabel, isBullTarget } from '../gameLogic.js';
 
 export default function Scoreboard({ game, roomCode, onClose, onBackOutScore }) {
   const [copiedCode, setCopiedCode] = useState(false);
@@ -12,6 +12,8 @@ export default function Scoreboard({ game, roomCode, onClose, onBackOutScore }) 
       setTimeout(() => setCopiedCode(false), 2000);
     } catch { /* ignore */ }
   }
+
+  const gameType = gameTypeOf(game);
 
   // Sort players by progress (furthest first)
   const sorted = game.players
@@ -43,11 +45,13 @@ export default function Scoreboard({ game, roomCode, onClose, onBackOutScore }) 
       <div className="scoreboard-grid">
         {sorted.map((player, rank) => {
           const isCurrent = player.originalIndex === game.currentPlayerIndex;
-          const atBull = player.targetIndex === BULL_INDEX;
-          const target = getTargetLabel(player.targetIndex);
-          const pastBull = getPastBullNumber(player);
-          const progress = Math.min(player.targetIndex / BULL_INDEX, 1);
-          const marks = getPlayerMarks(player);
+          const atBull = isBullTarget(player.targetIndex, gameType);
+          const target = getStandingsLabel(player.targetIndex, gameType);
+          const pastBull = getPastBullNumber(player, gameType);
+          // Reaching Bull fills the bar in Johann's Folly; in Cricket, closing it does.
+          const fullAt = gameType === 'cricket' ? CLOSED_INDEX : CLOSED_INDEX - 1;
+          const progress = Math.min(player.targetIndex / fullAt, 1);
+          const marks = getPlayerMarks(player, gameType);
           const pRounds = player.finished
             ? (player.finishedRound ?? Math.max(player.roundCompleted ?? 0, 1))
             : Math.max(player.roundCompleted ?? 0, (player.targetIndex > 0 ? 1 : 0));

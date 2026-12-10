@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { getLeaderboard, importHistoryFile, onHistoryChange, saveHistoryBackup } from '../leaderboard.js';
+import { GAME_NAMES } from '../gameLogic.js';
 
 function fmt(n, decimals = 1) {
   return Number.isFinite(n) ? n.toFixed(decimals) : '—';
@@ -17,13 +18,19 @@ function relativeDate(isoString) {
   return `${days}d ago`;
 }
 
-export default function Leaderboard({ onClose }) {
+export default function Leaderboard({ onClose, initialGame = 'folly' }) {
   const [entries, setEntries] = useState([]);
+  const [hasHistory, setHasHistory] = useState(false);
+  // Each game has its own wins and MPR.
+  const [gameType, setGameType] = useState(initialGame);
   const [importMessage, setImportMessage] = useState('');
   const fileInputRef = useRef(null);
 
   useEffect(() => {
-    const refresh = () => setEntries(getLeaderboard());
+    const refresh = () => {
+      setEntries(getLeaderboard(gameType));
+      setHasHistory(getLeaderboard().length > 0);
+    };
     refresh();
     const stopWatching = onHistoryChange(refresh);
     const id = setInterval(refresh, 2000);
@@ -31,7 +38,7 @@ export default function Leaderboard({ onClose }) {
       stopWatching();
       clearInterval(id);
     };
-  }, []);
+  }, [gameType]);
 
   async function handleImport(event) {
     const file = event.target.files?.[0];
@@ -44,7 +51,8 @@ export default function Leaderboard({ onClose }) {
       setImportMessage(added > 0
         ? `Added ${added} game${added === 1 ? '' : 's'} from the file.`
         : 'Every game in that file was already here.');
-      setEntries(getLeaderboard());
+      setEntries(getLeaderboard(gameType));
+      setHasHistory(getLeaderboard().length > 0);
     }
   }
 
@@ -53,7 +61,7 @@ export default function Leaderboard({ onClose }) {
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
         <h2 style={{ flex: 1, color: 'var(--accent)' }}>🏆 Leaderboard</h2>
-        {entries.length > 0 && (
+        {hasHistory && (
           <button
             className="btn-secondary"
             style={{ padding: '0.4rem 0.75rem', fontSize: '0.85rem' }}
@@ -71,10 +79,25 @@ export default function Leaderboard({ onClose }) {
         </button>
       </div>
 
+      <div className="game-picker" role="radiogroup" aria-label="Game">
+        {Object.entries(GAME_NAMES).map(([type, name]) => (
+          <button
+            key={type}
+            type="button"
+            role="radio"
+            aria-checked={gameType === type}
+            className={`rule-pill${gameType === type ? ' active' : ''}`}
+            onClick={() => setGameType(type)}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+
       {entries.length === 0 ? (
         <div className="card" style={{ textAlign: 'center', padding: '2rem 1rem' }}>
           <p style={{ fontSize: '2rem', marginBottom: '0.5rem' }}>📭</p>
-          <p style={{ color: 'var(--muted)' }}>No games recorded yet.</p>
+          <p style={{ color: 'var(--muted)' }}>No {GAME_NAMES[gameType]} games recorded yet.</p>
           <p style={{ color: 'var(--muted)', fontSize: '0.85rem', marginTop: '0.25rem' }}>
             Stats are saved after each completed game.
           </p>

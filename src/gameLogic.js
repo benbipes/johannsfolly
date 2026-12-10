@@ -6,14 +6,72 @@ export const BULL_INDEX = TARGET_SEQUENCE.length - 1; // 20
 // double Bull on 2. Whoever gets furthest back up wins the round.
 export const MAX_TARGET_INDEX = BULL_INDEX + 20;
 
+// Cricket: close 20, 19, 18, 17, 16, 15 and Bull in order, 3 marks each, with no points.
+// A player's targetIndex counts the marks that went toward closing, so 0-2 is 20, 3-5 is
+// 19 and 18-20 is Bull. Marks past what a number needs are wasted. Closing Bull puts them
+// on CLOSED_INDEX, and each bull they hit after that adds 1, which decides a round where
+// more than one player closes.
+export const CRICKET_SEQUENCE = [20, 19, 18, 17, 16, 15, 'Bull'];
+const CRICKET_BULL_START = (CRICKET_SEQUENCE.length - 1) * 3; // 18
+
+// In both games a player has closed Bull once their targetIndex reaches this.
+export const CLOSED_INDEX = BULL_INDEX + 1; // 21
+
+export const GAME_NAMES = { folly: "Johann's Folly", cricket: 'Cricket' };
+
+/** Which game this is. Games from before Cricket was added are Johann's Folly. */
+export function gameTypeOf(game) {
+  return game?.gameType === 'cricket' ? 'cricket' : 'folly';
+}
+
 /** The number (or 'Bull') a player at this index is aiming at. */
-export function getTargetLabel(targetIndex) {
+export function getTargetLabel(targetIndex, gameType = 'folly') {
+  if (gameType === 'cricket') {
+    const index = Math.max(0, targetIndex ?? 0);
+    return index >= CRICKET_BULL_START ? 'Bull' : CRICKET_SEQUENCE[Math.floor(index / 3)];
+  }
   if (targetIndex > BULL_INDEX) return Math.min(targetIndex, MAX_TARGET_INDEX) - BULL_INDEX;
   return TARGET_SEQUENCE[targetIndex];
 }
 
-/** How far a player got back up after closing Bull, or 0 if they haven't closed it. */
-export function getPastBullNumber(player) {
+/** True when a player at this index is throwing at Bull, where there's no triple. */
+export function isBullTarget(targetIndex, gameType = 'folly') {
+  if (gameType === 'cricket') return (targetIndex ?? 0) >= CRICKET_BULL_START;
+  return targetIndex === BULL_INDEX;
+}
+
+/** Cricket: how many of the 3 marks the player has on the number they're on. */
+export function getCricketMarksOn(targetIndex) {
+  const index = Math.max(0, targetIndex ?? 0);
+  return index >= CLOSED_INDEX ? 3 : index % 3;
+}
+
+/** Cricket: how many of the 7 numbers the player has closed. */
+export function getCricketClosed(targetIndex) {
+  return Math.min(Math.floor(Math.max(0, targetIndex ?? 0) / 3), CRICKET_SEQUENCE.length);
+}
+
+// Cricket marks the number a player is on the way a chalkboard does: / for 1 mark, X for 2.
+const CRICKET_MARK_SIGNS = ['', ' /', ' X'];
+
+/** Where a player is, as the standings show it: the number, and in Cricket its marks. */
+export function getStandingsLabel(targetIndex, gameType = 'folly') {
+  const label = getTargetLabel(targetIndex, gameType);
+  if (gameType !== 'cricket') return label;
+  return `${label}${CRICKET_MARK_SIGNS[getCricketMarksOn(targetIndex)] ?? ''}`;
+}
+
+/** The most a player's targetIndex can reach, where their turn stops early. */
+export function getMaxTargetIndex(gameType = 'folly') {
+  return gameType === 'cricket' ? Infinity : MAX_TARGET_INDEX;
+}
+
+/**
+ * What a player did after closing Bull, or 0 if they haven't closed it: how far they got
+ * back up in Johann's Folly, or how many more bulls they hit in Cricket.
+ */
+export function getPastBullNumber(player, gameType = 'folly') {
+  if (gameType === 'cricket') return Math.max(0, (player?.targetIndex ?? 0) - CLOSED_INDEX);
   const past = Math.max(0, Math.min(player?.targetIndex ?? 0, MAX_TARGET_INDEX) - BULL_INDEX);
   // Older versions of the app leave a player who closed Bull on Bull itself. They hit at
   // least a single Bull, so they're on 1.
@@ -22,13 +80,14 @@ export function getPastBullNumber(player) {
 
 /**
  * The players who win a round in which somebody closed Bull: whoever got furthest
- * back up. More than one means they're tied and go to a playoff.
+ * back up, or in Cricket hit the most bulls after closing. More than one means they're
+ * tied and go to a playoff.
  */
-export function getRoundLeaders(players) {
+export function getRoundLeaders(players, gameType = 'folly') {
   const finished = (players || []).flatMap((p, i) => (p.finished ? [i] : []));
   if (finished.length === 0) return [];
-  const best = Math.max(...finished.map(i => getPastBullNumber(players[i])));
-  return finished.filter(i => getPastBullNumber(players[i]) === best);
+  const best = Math.max(...finished.map(i => getPastBullNumber(players[i], gameType)));
+  return finished.filter(i => getPastBullNumber(players[i], gameType) === best);
 }
 
 export function createPlayer(name, legsWon = 0) {
@@ -49,10 +108,11 @@ export function createPlayer(name, legsWon = 0) {
   };
 }
 
-export function createGame(playerNames, legsWonMap = {}, tieBreaker = 'playoff') {
+export function createGame(playerNames, legsWonMap = {}, tieBreaker = 'playoff', gameType = 'folly') {
   return {
     gameId: 'game_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
     createdAt: Date.now(),
+    gameType: gameType === 'cricket' ? 'cricket' : 'folly',
     tieBreaker: tieBreaker || 'playoff', // 'playoff' | 'bulls'
     players: playerNames.map(name => createPlayer(name, legsWonMap[name] || 0)),
     round: 1,
@@ -76,7 +136,8 @@ export function createGame(playerNames, legsWonMap = {}, tieBreaker = 'playoff')
  * dartResults: array of 'miss' | 'single' | 'double' | 'triple'
  * Returns { newTargetIndex, isPerfect, hitBull, bullsHit }
  */
-export function processDarts(player, dartResults, tieBreaker = 'playoff') {
+export function processDarts(player, dartResults, tieBreaker = 'playoff', gameType = 'folly') {
+  if (gameType === 'cricket') return processCricketDarts(player.targetIndex ?? 0, dartResults);
   let targetIndex = player.targetIndex;
   let allHit = true;
   let hitBull = false;
@@ -111,6 +172,42 @@ export function processDarts(player, dartResults, tieBreaker = 'playoff') {
   };
 }
 
+function processCricketDarts(startIndex, dartResults) {
+  let targetIndex = startIndex;
+  let allHit = true;
+  let hitBull = false;
+  let bullsHit = 0;
+
+  for (const dart of dartResults) {
+    if (dart === 'miss') {
+      allHit = false;
+      continue;
+    }
+    const value = dart === 'single' ? 1 : dart === 'double' ? 2 : 3;
+    if (targetIndex >= CRICKET_BULL_START) {
+      const count = Math.min(value, 2); // There's no triple Bull.
+      bullsHit += count;
+      if (targetIndex < CLOSED_INDEX) {
+        // Marks past what closing Bull needs are wasted, like on any other number.
+        targetIndex = Math.min(targetIndex + count, CLOSED_INDEX);
+        if (targetIndex === CLOSED_INDEX) hitBull = true;
+      } else {
+        targetIndex += count;
+      }
+      continue;
+    }
+    const needed = 3 - (targetIndex % 3);
+    targetIndex += Math.min(value, needed);
+  }
+
+  return {
+    newTargetIndex: targetIndex,
+    isPerfect: allHit && dartResults.length === 3,
+    hitBull,
+    bullsHit,
+  };
+}
+
 /**
  * Advance to next player, incrementing round when all players have thrown.
  */
@@ -127,8 +224,13 @@ export function nextPlayer(game) {
  * close Bull), plus every mark on the way back up: a double Bull is 22, and going on to
  * be on 4 is 24.
  */
-export function getPlayerMarks(player) {
+export function getPlayerMarks(player, gameType = 'folly') {
   if (!player) return 0;
+  if (gameType === 'cricket') {
+    // Only marks that went toward closing count, plus every bull after closing.
+    const index = Math.max(0, player.targetIndex ?? 0);
+    return player.finished ? Math.max(CLOSED_INDEX, index) : Math.min(index, CLOSED_INDEX - 1);
+  }
   if (player.finished) {
     const reached = Number.isFinite(player.targetIndex) ? Math.min(player.targetIndex, MAX_TARGET_INDEX) : 0;
     return Math.max(BULL_INDEX + 1, reached);
@@ -190,6 +292,16 @@ export function mergePlayerState(localP, remoteP) {
 }
 
 /**
+ * How a playoff starts. Johann's Folly lets the tied players choose; Cricket always goes
+ * to a bulls throw-off.
+ */
+export function startingPlayoff(game) {
+  return gameTypeOf(game) === 'cricket'
+    ? { playoffStyle: 'bulls', playoffNumber: 'Bull' }
+    : { playoffStyle: null, playoffNumber: null };
+}
+
+/**
  * True for a playoff that nobody has thrown in yet between players who aren't actually
  * tied. Older versions of the app call a playoff whenever two players close Bull, without
  * checking who got further back up, so the newer phones overrule it.
@@ -217,7 +329,7 @@ function resolveCompletedRound(game) {
   const roundComplete = players.length > 0 && players.every(
     p => p.finished || (p.roundCompleted ?? 0) >= round
   );
-  const leaders = getRoundLeaders(players);
+  const leaders = getRoundLeaders(players, gameTypeOf(game));
   if (game.view === 'playoff' && !isWrongPlayoff(game, leaders)) {
     return game;
   }
@@ -228,7 +340,7 @@ function resolveCompletedRound(game) {
   const resetPlayoff = { playoffScores: {}, playoffSubmitted: {}, playoffNumber: null, playoffRound: 1 };
 
   if (leaders.length > 1) {
-    return { ...game, ...resetPlayoff, view: 'playoff', playoffPlayers: leaders, playoffStyle: null };
+    return { ...game, ...resetPlayoff, view: 'playoff', playoffPlayers: leaders, ...startingPlayoff(game) };
   }
 
   const winnerIdx = leaders[0];
@@ -296,6 +408,7 @@ export function getPlayoffStats(game) {
  */
 export function getFinalStats(game, players = game?.players ?? []) {
   const playoff = getPlayoffStats(game);
+  const gameType = gameTypeOf(game);
   const marksMap = {};
   const dartsMap = {};
   const perfectsMap = {};
@@ -303,7 +416,7 @@ export function getFinalStats(game, players = game?.players ?? []) {
   players.forEach((p, idx) => {
     const extra = playoff[idx] ?? { marks: 0, darts: 0, rounds: 0 };
     const baseRounds = p.finished ? (p.finishedRound ?? game?.round ?? 1) : (p.roundCompleted || game?.round || 1);
-    marksMap[p.name] = getPlayerMarks(p) + extra.marks;
+    marksMap[p.name] = getPlayerMarks(p, gameType) + extra.marks;
     dartsMap[p.name] = (p.darts ?? 0) + extra.darts;
     perfectsMap[p.name] = p.perfectCount ?? 0;
     roundsMap[p.name] = baseRounds + extra.rounds;
@@ -484,6 +597,7 @@ export function mergeGameState(localGame, remoteGame) {
     ...localGame,
     gameId: localGame.gameId || remoteGame.gameId,
     createdAt: localGame.createdAt || remoteGame.createdAt,
+    gameType: localGame.gameType || remoteGame.gameType || 'folly',
     tieBreaker,
     players: mergedPlayers,
     round: currentRound,

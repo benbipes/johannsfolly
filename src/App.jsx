@@ -10,7 +10,7 @@ import ScoringScreen from './components/ScoringScreen.jsx';
 import PlayoffScreen from './components/PlayoffScreen.jsx';
 import LeaderboardView from './components/Leaderboard.jsx';
 
-import { BULL_INDEX, createGame, mergeGameState, getFinalStats, getPlayerMarks, getPastBullNumber, getRoundLeaders, playoffLogKey, resultRecordId, voidedRecordIds } from './gameLogic.js';
+import { BULL_INDEX, createGame, gameTypeOf, mergeGameState, getCricketClosed, getFinalStats, getPlayerMarks, getPastBullNumber, getRoundLeaders, playoffLogKey, resultRecordId, startingPlayoff, voidedRecordIds } from './gameLogic.js';
 import { useGameSync } from './useGameSync.js';
 import { setVersionRoom } from './version.js';
 import { getSavedName, forgetName, refreshLoggedUserPresence } from './auth.js';
@@ -196,7 +196,8 @@ export default function App() {
             mergedGame.finalStats?.marksMap ?? {},
             mergedGame.finalStats?.dartsMap ?? {},
             resultRecordId(mergedGame),
-            mergedGame.finalStats?.roundsMap
+            mergedGame.finalStats?.roundsMap,
+            gameTypeOf(mergedGame)
           );
         }
       }
@@ -227,9 +228,9 @@ export default function App() {
     setView('room');
   }
 
-  function handleSolo(tieBreaker = 'playoff') {
+  function handleSolo(gameType = 'folly') {
     reunlockAllAudio();
-    const newGame = createGame([loggedInUser ?? 'Solo Player'], {}, tieBreaker);
+    const newGame = createGame([loggedInUser ?? 'Solo Player'], {}, 'playoff', gameType);
     setGame(newGame);
     setPlayoffPlayers([]);
     setFinalWinners([]);
@@ -243,11 +244,11 @@ export default function App() {
   }
 
   // --- Room start ---
-  function handleRoomStart(playerNames, keepLegs = false, tieBreaker = 'playoff') {
+  function handleRoomStart(playerNames, keepLegs = false, tieBreaker = 'playoff', gameType = 'folly') {
     reunlockAllAudio();
     const currentLegs = keepLegs ? (game?.legsWonMap || legsWonMap) : {};
     const rule = tieBreaker || game?.tieBreaker || 'playoff';
-    const newGame = createGame(playerNames, currentLegs, rule);
+    const newGame = createGame(playerNames, currentLegs, rule, gameType);
     setGame(newGame);
     if (!keepLegs) setLegsWonMap({});
     setPlayoffPlayers([]);
@@ -327,8 +328,9 @@ export default function App() {
       let nextView = 'scoring';
 
       if (roundJustEnded) {
-        // Whoever went furthest back up after closing Bull wins, and a tie goes to a playoff.
-        const bullPlayers = getRoundLeaders(players);
+        // Whoever went furthest back up after closing Bull (in Cricket, hit the most bulls
+        // after closing) wins, and a tie goes to a playoff.
+        const bullPlayers = getRoundLeaders(players, gameTypeOf(prev));
 
         if (bullPlayers.length === 0) {
           // The round has already moved on, so cover the screen now. Only the sound waits,
@@ -356,7 +358,7 @@ export default function App() {
           }));
 
           const { marksMap, dartsMap, perfectsMap, roundsMap } = getFinalStats(prev, updatedPlayers);
-          recordGame(updatedPlayers, [winnerIdx], prev.round, marksMap, dartsMap, resultRecordId(prev), roundsMap);
+          recordGame(updatedPlayers, [winnerIdx], prev.round, marksMap, dartsMap, resultRecordId(prev), roundsMap, gameTypeOf(prev));
           const fStats = { rounds: prev.round, marksMap, dartsMap, perfectsMap, roundsMap, legsWonMap: nextLegsWonMap };
           nextView = 'winner';
           setFinalWinners([winnerIdx]);
@@ -381,13 +383,15 @@ export default function App() {
             playoffRound: 1,
               };
         } else if (bullPlayers.length > 1) {
-          // Reached playoff! Allow players involved to choose playoff style (random number or add-up bulls)
+          // Reached playoff! In Johann's Folly the players involved choose its style
+          // (random number or add-up bulls). Cricket always adds up bulls.
+          const { playoffStyle: startStyle, playoffNumber: startNumber } = startingPlayoff(prev);
           nextView = 'playoff';
           setPlayoffPlayers(bullPlayers);
           setPlayoffScores({});
           setPlayoffSubmitted({});
-          setPlayoffNumber(null);
-          setPlayoffStyle(null);
+          setPlayoffNumber(startNumber);
+          setPlayoffStyle(startStyle);
           setPlayoffRound(1);
           setView('playoff');
           advanced = {
@@ -395,8 +399,8 @@ export default function App() {
             round: prev.round,
             view: 'playoff',
             playoffPlayers: bullPlayers,
-            playoffStyle: null,
-            playoffNumber: null,
+            playoffStyle: startStyle,
+            playoffNumber: startNumber,
             playoffScores: {},
             playoffSubmitted: {},
             playoffRound: 1,
@@ -553,7 +557,7 @@ export default function App() {
 
           const { marksMap, dartsMap, perfectsMap, roundsMap } = getFinalStats(updated, updatedPlayers);
           const regulationRounds = updated.players[winnerIdx]?.finishedRound ?? updated.round ?? 1;
-          recordGame(updatedPlayers, [winnerIdx], regulationRounds, marksMap, dartsMap, resultRecordId(updated), roundsMap);
+          recordGame(updatedPlayers, [winnerIdx], regulationRounds, marksMap, dartsMap, resultRecordId(updated), roundsMap, gameTypeOf(updated));
 
           const fStats = { rounds: regulationRounds, marksMap, dartsMap, perfectsMap, roundsMap, legsWonMap: nextLegsWonMap };
           setFinalWinners([winnerIdx]);
@@ -622,7 +626,7 @@ export default function App() {
       const { marksMap, dartsMap, perfectsMap, roundsMap } = getFinalStats(prev, updatedPlayers);
       const winnerIdx = winners[0];
       const regulationRounds = (winnerIdx !== undefined ? prev.players[winnerIdx]?.finishedRound : null) ?? prev.round ?? 1;
-      recordGame(updatedPlayers, winners, regulationRounds, marksMap, dartsMap, resultRecordId(prev), roundsMap);
+      recordGame(updatedPlayers, winners, regulationRounds, marksMap, dartsMap, resultRecordId(prev), roundsMap, gameTypeOf(prev));
 
       const fStats = { rounds: regulationRounds, marksMap, dartsMap, perfectsMap, roundsMap, legsWonMap: nextLegsWonMap };
       setFinalWinners(winners);
@@ -758,7 +762,16 @@ export default function App() {
     const isPlayoff = Object.keys(playoffScores).length > 0;
     const winnerPlayer = finalWinners.length > 0 ? game.players[finalWinners[0]] : null;
     const rounds = winnerPlayer?.finishedRound ?? finalStats?.rounds ?? game.round ?? 1;
-    const winnerPastBull = getPastBullNumber(winnerPlayer);
+    const gameType = gameTypeOf(game);
+    const isCricket = gameType === 'cricket';
+    const winnerPastBull = getPastBullNumber(winnerPlayer, gameType);
+    const closedText = isCricket
+      ? (winnerPastBull > 0
+          ? `Closed Bull and hit ${winnerPastBull} more bull${winnerPastBull !== 1 ? 's' : ''}!`
+          : 'Closed Bull!')
+      : (winnerPastBull > 0
+          ? `Closed on the Bullseye and went back up to ${winnerPastBull}!`
+          : 'Closed on the Bullseye!');
     return (
       <>
         {backoutToastOverlay}
@@ -771,9 +784,7 @@ export default function App() {
               ? ((game?.playoffStyle === 'bulls' || playoffStyle === 'bulls')
                   ? `Bullseye tie-breaker winner with ${playoffScores[finalWinners[0]] ?? 0} bull${playoffScores[finalWinners[0]] !== 1 ? 's' : ''}!`
                   : `Playoff winner with ${playoffScores[finalWinners[0]] ?? 0} hit${playoffScores[finalWinners[0]] !== 1 ? 's' : ''}!`)
-              : winnerPastBull > 0
-                ? `Closed on the Bullseye and went back up to ${winnerPastBull}!`
-                : 'Closed on the Bullseye!'}
+              : closedText}
           </p>
 
           <div className="winner-rounds-badge">
@@ -788,8 +799,9 @@ export default function App() {
           <p className="section-title" style={{ marginBottom: '0.75rem' }}>Final Player Results</p>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
             {game.players.map((p, idx) => {
-              const pMarks = finalStats?.marksMap?.[p.name] ?? getPlayerMarks(p);
-              const pNumbers = Math.min(getPlayerMarks(p), BULL_INDEX + 1);
+              const pMarks = finalStats?.marksMap?.[p.name] ?? getPlayerMarks(p, gameType);
+              const pNumbers = isCricket ? getCricketClosed(p.targetIndex) : Math.min(getPlayerMarks(p), BULL_INDEX + 1);
+              const pPastBull = getPastBullNumber(p, gameType);
               const pPerfects = finalStats?.perfectsMap?.[p.name] ?? p.perfectCount ?? 0;
               const pLegs = p.legsWon ?? finalStats?.legsWonMap?.[p.name] ?? legsWonMap[p.name] ?? 0;
               const pRounds = finalStats?.roundsMap?.[p.name] ?? (p.finished ? (p.finishedRound ?? rounds) : (p.roundCompleted || rounds));
@@ -806,11 +818,11 @@ export default function App() {
                       <span className="final-stat-dot">•</span>
                       <span>{pRounds} {pRounds === 1 ? 'round' : 'rounds'}</span>
                       <span className="final-stat-dot">•</span>
-                      <span>{pNumbers}/21 numbers</span>
-                      {getPastBullNumber(p) > 0 && (
+                      <span>{isCricket ? `${pNumbers}/7 closed` : `${pNumbers}/21 numbers`}</span>
+                      {pPastBull > 0 && (
                         <>
                           <span className="final-stat-dot">•</span>
-                          <span>back up to {getPastBullNumber(p)}</span>
+                          <span>{isCricket ? `+${pPastBull} bull${pPastBull !== 1 ? 's' : ''}` : `back up to ${pPastBull}`}</span>
                         </>
                       )}
                     </div>
@@ -869,7 +881,7 @@ export default function App() {
           </button>
           <button className="btn-secondary" onClick={() => {
             const playerNames = game.players.map(p => p.name);
-            handleRoomStart(playerNames, true, game.tieBreaker);
+            handleRoomStart(playerNames, true, game.tieBreaker, gameTypeOf(game));
           }}>
             🎯 Next Game / Rematch
           </button>
@@ -880,7 +892,7 @@ export default function App() {
   }
 
   if (view === 'leaderboard') {
-    return <LeaderboardView onClose={() => setView(game?.players ? 'winner' : 'lobby')} />;
+    return <LeaderboardView initialGame={game?.players ? gameTypeOf(game) : 'folly'} onClose={() => setView(game?.players ? 'winner' : 'lobby')} />;
   }
 
   if (view === 'playoff') {

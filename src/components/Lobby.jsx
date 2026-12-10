@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { getOpenRooms } from '../useGameSync.js';
 import { getLoggedUsers } from '../auth.js';
 import { clearCacheKeepHistory } from '../leaderboard.js';
+import { GAME_NAMES } from '../gameLogic.js';
 import logoImg from '../assets/logo.png';
 import VersionTag from './VersionTag.jsx';
 
@@ -47,6 +48,8 @@ export default function Lobby({
   }, [currentUser]);
 
   const [joinError, setJoinError] = useState('');
+  // Play Solo skips the room, where the game is normally picked, so it asks here.
+  const [pickingSolo, setPickingSolo] = useState(false);
 
   function handleCreate() {
     onCreateRoom();
@@ -119,9 +122,19 @@ export default function Lobby({
             <button className="btn-primary" onClick={handleCreate}>
               🎯 Create Room
             </button>
-            <button className="btn-secondary" style={{ width: '100%' }} onClick={onSolo}>
-              🎮 Play Solo
-            </button>
+            {pickingSolo ? (
+              <div className="game-picker" role="group" aria-label="Play Solo">
+                {Object.entries(GAME_NAMES).map(([type, name]) => (
+                  <button key={type} type="button" className="btn-secondary" onClick={() => onSolo(type)}>
+                    {name}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <button className="btn-secondary" style={{ width: '100%' }} onClick={() => setPickingSolo(true)}>
+                🎮 Play Solo
+              </button>
+            )}
           </div>
         </div>
 

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { BULL_INDEX, MAX_TARGET_INDEX, getTargetLabel, getPastBullNumber, processDarts, getPlayerMarks, canBackOutLastTurn } from '../gameLogic.js';
+import { CLOSED_INDEX, gameTypeOf, getCricketMarksOn, getMaxTargetIndex, getStandingsLabel, getTargetLabel, getPastBullNumber, isBullTarget, processDarts, getPlayerMarks, canBackOutLastTurn } from '../gameLogic.js';
 import { playSound, playRandomMissSwear, playBridgeSplash, BRIDGE_SOUND_MS, isSoundEnabled, toggleSound, unlockAudio } from '../audio.js';
 import logoImg from '../assets/logo.png';
 
@@ -69,20 +69,26 @@ export default function ScoringScreen({
   const dartsInSet = darts.length;
   const setDone = dartsInSet === 3;
 
+  const gameType = gameTypeOf(game);
+  const isCricket = gameType === 'cricket';
+  const tieBreaker = game.tieBreaker || 'playoff';
   const currentTargetIndex = processDarts(
     { targetIndex: simulatedTargetIndex },
     darts,
+    tieBreaker,
+    gameType,
   ).newTargetIndex;
-  const currentTarget = getTargetLabel(currentTargetIndex);
-  const isGoingBackUp = currentTargetIndex > BULL_INDEX;
+  const currentTarget = getTargetLabel(currentTargetIndex, gameType);
+  const atBull = isBullTarget(currentTargetIndex, gameType);
+  const hasClosed = currentTargetIndex >= CLOSED_INDEX;
+  const isGoingBackUp = !isCricket && hasClosed;
 
-  const tieBreaker = game.tieBreaker || 'playoff';
   const dartOptions = [
     { key: 'miss', label: 'Miss', cls: 'btn-miss' },
-    { key: 'single', label: currentTargetIndex === BULL_INDEX && tieBreaker === 'bulls' ? 'Single Bull (1)' : 'Single', cls: 'btn-single' },
-    { key: 'double', label: currentTargetIndex === BULL_INDEX && tieBreaker === 'bulls' ? 'Double Bull (2)' : 'Double', cls: 'btn-double' },
+    { key: 'single', label: atBull && tieBreaker === 'bulls' ? 'Single Bull (1)' : 'Single', cls: 'btn-single' },
+    { key: 'double', label: atBull && tieBreaker === 'bulls' ? 'Double Bull (2)' : 'Double', cls: 'btn-double' },
   ];
-  if (currentTargetIndex !== BULL_INDEX) {
+  if (!atBull) {
     dartOptions.push({ key: 'triple', label: 'Triple', cls: 'btn-triple' });
   }
 
@@ -99,7 +105,8 @@ export default function ScoringScreen({
     const { newTargetIndex, isPerfect, hitBull, bullsHit } = processDarts(
       { targetIndex: simulatedTargetIndex },
       newDarts,
-      tieBreaker
+      tieBreaker,
+      gameType
     );
     const allTurnDarts = [...turnDarts, ...newDarts];
     const allTurnBulls = turnBulls + bullsHit;
@@ -120,15 +127,16 @@ export default function ScoringScreen({
       specialSoundPlayed = true;
     }
 
-    if (type !== 'miss' && currentTargetIndex === BULL_INDEX) {
+    if (type !== 'miss' && atBull) {
       playSound('bullseye');
       specialSoundPlayed = true;
     }
 
     // Hitting Bull no longer ends the turn. The player throws any darts they have left
     // going back up from 1, and keeps going while their sets are perfect. Only at the
-    // top, with nothing higher to reach, does the turn stop early.
-    if (newTargetIndex >= MAX_TARGET_INDEX) {
+    // top, with nothing higher to reach, does the turn stop early. In Cricket they keep
+    // throwing at Bull, and every bull adds to their tie-breaker.
+    if (newTargetIndex >= getMaxTargetIndex(gameType)) {
       if (!specialSoundPlayed) playSound(type);
       endTurn(true, perfectSets > 0 || isPerfect);
       return;
@@ -147,7 +155,10 @@ export default function ScoringScreen({
       const hadPerfect = perfectSets > 0 || !!activePlayer?.lastIsPerfect;
       const isCurse = isAllMiss && hadPerfect;
       const isSilverLining = newDarts[0] === 'miss' && newDarts[1] === 'miss' && newDarts[2] === 'triple';
-      const marksScoredInSet = newTargetIndex - simulatedTargetIndex;
+      // Cricket wastes marks past what a number needs, so count what was hit instead.
+      const marksScoredInSet = isCricket
+        ? newDarts.reduce((sum, d) => sum + ({ single: 1, double: 2, triple: 3 }[d] ?? 0), 0)
+        : newTargetIndex - simulatedTargetIndex;
       const isOneMark = marksScoredInSet === 1;
 
       // 3 misses can NEVER be a perfect throw
@@ -180,7 +191,7 @@ export default function ScoringScreen({
         // Submit score for this round
         // Turn counts as having a perfect throw for the next round only if it contained a perfect set and was NOT a curse
         const turnWasPerfect = perfectSets > 0 && !isCurse;
-        endTurn(newTargetIndex > BULL_INDEX, turnWasPerfect, soundDelayMs);
+        endTurn(newTargetIndex >= CLOSED_INDEX, turnWasPerfect, soundDelayMs);
       } else {
         // Perfect throw! Immediately continue with next set of 3 bonus darts
         playSound('perfect');
@@ -286,13 +297,26 @@ export default function ScoringScreen({
                 </div>
 
                 <div className="figma-target-and-slots">
-                  <div className={`figma-hero-target${currentTarget === 'Bull' ? ' is-bull' : ''}${isGoingBackUp ? ' is-return' : ''}`}>
-                    {currentTarget === 'Bull'
-                      ? <><span className="figma-hero-bull-icon">🎯</span><span>Bull</span></>
-                      : isGoingBackUp
-                        ? <><span className="figma-hero-bull-icon" title="Going back up after Bull">↑</span><span>{currentTarget}</span></>
-                        : currentTarget}
-                  </div>
+                  {isCricket ? (
+                    // The number, with a pip for each of its 3 marks the player has. After
+                    // closing Bull, the bulls they've hit since.
+                    <div className={`figma-hero-target is-cricket${atBull ? ' is-bull' : ''}`}>
+                      <span>{atBull ? '🎯 Bull' : currentTarget}</span>
+                      <span className="cricket-pips" aria-label={hasClosed ? 'Bull closed' : `${getCricketMarksOn(currentTargetIndex)} of 3 marks`}>
+                        {hasClosed
+                          ? `+${currentTargetIndex - CLOSED_INDEX} bull${currentTargetIndex - CLOSED_INDEX === 1 ? '' : 's'}`
+                          : [0, 1, 2].map(i => (i < getCricketMarksOn(currentTargetIndex) ? '●' : '○')).join(' ')}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className={`figma-hero-target${currentTarget === 'Bull' ? ' is-bull' : ''}${isGoingBackUp ? ' is-return' : ''}`}>
+                      {currentTarget === 'Bull'
+                        ? <><span className="figma-hero-bull-icon">🎯</span><span>Bull</span></>
+                        : isGoingBackUp
+                          ? <><span className="figma-hero-bull-icon" title="Going back up after Bull">↑</span><span>{currentTarget}</span></>
+                          : currentTarget}
+                    </div>
+                  )}
 
                   <div className="figma-dart-slots-wrap">
                     {[0, 1, 2].map(i => {
@@ -388,10 +412,10 @@ export default function ScoringScreen({
               {sortedPlayers.map((p) => {
                 const isCurrent = p.originalIndex === selectedIdx;
                 const isMe = myPlayerName && p.name?.trim().toLowerCase() === myPlayerName.trim().toLowerCase();
-                const atBull = p.targetIndex === BULL_INDEX;
-                const target = getTargetLabel(p.targetIndex);
-                const pastBull = getPastBullNumber(p);
-                const marks = getPlayerMarks(p);
+                const pAtBull = isBullTarget(p.targetIndex, gameType);
+                const target = getStandingsLabel(p.targetIndex, gameType);
+                const pastBull = getPastBullNumber(p, gameType);
+                const marks = getPlayerMarks(p, gameType);
                 const pRounds = p.finished
                   ? (p.finishedRound ?? Math.max(p.roundCompleted ?? 0, 1))
                   : Math.max(p.roundCompleted ?? 0, (p.targetIndex > 0 ? 1 : 0));
@@ -433,7 +457,7 @@ export default function ScoringScreen({
                         </div>
                       )}
                       <div className="figma-target-wrap">
-                        <span className={`figma-target-val${atBull ? ' at-bull' : ''}`}>
+                        <span className={`figma-target-val${pAtBull ? ' at-bull' : ''}`}>
                           {p.finished ? (pastBull > 0 ? `🎯 Bull +${pastBull}` : '🎯 Bull') : target}
                         </span>
                         <span className="figma-mpr-val">{mpr} MPR<span className="figma-rounds-val"> • {pRounds} {pRounds === 1 ? 'rnd' : 'rnds'}</span></span>

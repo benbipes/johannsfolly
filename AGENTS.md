@@ -34,3 +34,4 @@ There is no automatic deploy. `npm run deploy` builds the site and force-pushes 
 - Each phone holds its own copy of the game and shares it with the others. `mergeGameState` in `src/gameLogic.js` combines the copies.
 - Players score at the same time, so changes to turn or round logic must handle turns arriving together, in either order. Cover that with tests.
 - `src/networkSync.js` handles the connection between phones, and `src/useGameSync.js` connects it to React.
+- There are two games: Johann's Folly and Cricket. `game.gameType` says which (missing means Johann's Folly), and the helpers in `src/gameLogic.js` take it where the rules differ. Recorded results note `game: 'cricket'`, and the leaderboard counts each game separately.

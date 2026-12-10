@@ -199,6 +199,7 @@ function toRecord(name, game) {
     totalPerfects: Number(game.totalPerfects) || 0,
   };
   if (game.gameId) record.gameId = game.gameId;
+  if (game.game && game.game !== 'folly') record.game = game.game;
   return record;
 }
 
@@ -299,7 +300,7 @@ if (typeof window !== 'undefined' && import.meta.env?.MODE !== 'test') {
  * Record a completed game's stats for every logged player.
  * Deduplicates by gameId so each device records the game exactly once.
  */
-export function recordGame(players, winnerIndices, totalRounds, marksPerPlayer, dartsPerPlayer, gameId, roundsPerPlayer) {
+export function recordGame(players, winnerIndices, totalRounds, marksPerPlayer, dartsPerPlayer, gameId, roundsPerPlayer, gameType = 'folly') {
   if (!players || !Array.isArray(players) || !winnerIndices || !Array.isArray(winnerIndices) || winnerIndices.length === 0) {
     return;
   }
@@ -323,7 +324,7 @@ export function recordGame(players, winnerIndices, totalRounds, marksPerPlayer, 
       data.players[name] = { wins: 0, games: [] };
     }
     const isWinner = winnerIndices.includes(i);
-    const marks = marksPerPlayer?.[name] ?? getPlayerMarks(player);
+    const marks = marksPerPlayer?.[name] ?? getPlayerMarks(player, gameType);
     const darts = dartsPerPlayer?.[name] ?? 0;
     const perfects = player.perfectCount ?? 0;
 
@@ -331,7 +332,7 @@ export function recordGame(players, winnerIndices, totalRounds, marksPerPlayer, 
       ? (player.finishedRound ?? totalRounds)
       : (player.roundCompleted || totalRounds));
 
-    data.players[name].games.push({
+    const game = {
       gameId: gId,
       date,
       won: isWinner,
@@ -339,7 +340,10 @@ export function recordGame(players, winnerIndices, totalRounds, marksPerPlayer, 
       totalDarts: darts,
       totalMarks: marks,
       totalPerfects: perfects,
-    });
+    };
+    // Results with no game noted are Johann's Folly, which is all there was before Cricket.
+    if (gameType === 'cricket') game.game = 'cricket';
+    data.players[name].games.push(game);
 
     if (data.players[name].games.length > MAX_GAMES_PER_PLAYER) {
       data.players[name].games = data.players[name].games.slice(-MAX_GAMES_PER_PLAYER);
@@ -358,10 +362,16 @@ export function recordGame(players, winnerIndices, totalRounds, marksPerPlayer, 
   shareWithOlderPhones();
 }
 
+/** Which game a recorded result is from. */
+export function gameOfRecord(game) {
+  return game?.game === 'cricket' ? 'cricket' : 'folly';
+}
+
 /**
- * Returns an array of player stats sorted by wins (desc), then avgMPR (desc).
+ * Returns an array of player stats sorted by wins (desc), then avgMPR (desc), counting
+ * only one game's results if a game type is given.
  */
-export function getLeaderboard() {
+export function getLeaderboard(gameType = null) {
   const data = loadRaw();
   const playersMap = data.players || data;
 
@@ -372,7 +382,8 @@ export function getLeaderboard() {
     .forEach(([name, stats]) => {
       const key = playerKey(name);
       const displayName = preferredName(name);
-      const games = (stats.games ?? []).filter(g => !(g?.gameId && data.voidedIds?.[g.gameId]));
+      const games = (stats.games ?? []).filter(g => !(g?.gameId && data.voidedIds?.[g.gameId]) &&
+        (!gameType || gameOfRecord(g) === gameType));
       const existing = playersByKey.get(key);
       if (!existing) {
         playersByKey.set(key, { name: displayName, games: [...games] });
@@ -384,6 +395,7 @@ export function getLeaderboard() {
     });
 
   return [...playersByKey.values()]
+    .filter(({ games }) => !gameType || games.length > 0)
     .map(({ name, games }) => {
       const totalMarks = games.reduce((s, g) => s + (g.totalMarks || 0), 0);
       const totalRounds = games.reduce((s, g) => s + (g.rounds || 0), 0);

@@ -74,6 +74,13 @@ describe('Lobby', () => {
     expect(html).not.toContain('Delete Account');
   });
 
+  it('asks which game to play solo only once Play Solo is tapped', () => {
+    const html = renderToString(<Lobby loggedInUser="Slipster" onChangeName={() => {}} />);
+
+    expect(html).toContain('Play Solo');
+    expect(html).not.toContain('Cricket');
+  });
+
   it('shows which release this phone is on', () => {
     const html = renderToString(<Lobby loggedInUser="Slipster" onChangeName={() => {}} />).replaceAll('<!-- -->', '');
 
@@ -82,8 +89,8 @@ describe('Lobby', () => {
 });
 
 describe('ScoringScreen', () => {
-  function scoringHtml(players, round = 2) {
-    const game = { round, tieBreaker: 'playoff', players };
+  function scoringHtml(players, round = 2, gameType = undefined) {
+    const game = { round, tieBreaker: 'playoff', players, gameType };
     return renderToString(
       <ScoringScreen
         game={game}
@@ -115,6 +122,25 @@ describe('ScoringScreen', () => {
     expect(html).toContain('Jump off a bridge');
     expect(html.indexOf('btn-triple')).toBeLessThan(html.indexOf('scoring-action-slot'));
     expect(html.indexOf('scoring-action-slot')).toBeLessThan(html.indexOf('Jump off a bridge'));
+  });
+
+  it('shows a Cricket number with its marks, in the standings too', () => {
+    const html = scoringHtml([fresh('Slipster', { targetIndex: 4 }), fresh('Johann', { targetIndex: 8 })], 2, 'cricket');
+
+    expect(html).toContain('is-cricket');
+    expect(html).toContain('● ○ ○');
+    expect(html).toContain('19 /');
+    expect(html).toContain('18 X');
+    expect(html).toContain('btn-triple');
+  });
+
+  it('offers no triple at Bull in Cricket, and counts bulls after closing', () => {
+    const atBull = scoringHtml([fresh('Slipster', { targetIndex: 19 })], 2, 'cricket');
+    expect(atBull).toContain('🎯 Bull');
+    expect(atBull).not.toContain('btn-triple');
+
+    const closed = scoringHtml([fresh('Slipster', { targetIndex: 23, finished: false })], 2, 'cricket');
+    expect(closed).toContain('+2 bulls');
   });
 
   it('keeps the action slot when another player has scored and back-out is gone', () => {

@@ -339,3 +339,43 @@ describe('recording MPR', () => {
     expect(kate).toMatchObject({ totalMarks: 23, rounds: 8 });
   });
 });
+
+describe('Cricket results', () => {
+  function playCricket() {
+    const players = [
+      { name: 'Alex', finished: true, finishedRound: 8, targetIndex: 23 },
+      { name: 'Ben', finished: false, roundCompleted: 8, targetIndex: 14 },
+    ];
+    recordGame(players, [0], 8, { Alex: 23, Ben: 14 }, { Alex: 24, Ben: 24 }, 'g-cricket', { Alex: 8, Ben: 8 }, 'cricket');
+  }
+
+  it('notes the game on each result, here and online', () => {
+    playCricket();
+
+    const games = JSON.parse(localStorage.getItem(HISTORY_KEY)).players;
+    expect(games.Alex.games.at(-1)).toMatchObject({ game: 'cricket', totalMarks: 23, rounds: 8 });
+    const upload = historyToUpload(JSON.parse(localStorage.getItem(HISTORY_KEY)), {});
+    expect(upload.records.find(r => r.record.gameId === 'g-cricket')?.record.game).toBe('cricket');
+    // Johann's Folly results are stored as before, with no game noted.
+    expect(upload.records.find(r => r.record.gameId === 'g1')?.record).not.toHaveProperty('game');
+  });
+
+  it("keeps Cricket out of Johann's Folly's wins and MPR, and the other way round", () => {
+    playCricket();
+
+    expect(getLeaderboard('folly')).toEqual([expect.objectContaining({ name: 'Alex', wins: 1, games: 1, avgMPR: 2.1 })]);
+    const cricket = getLeaderboard('cricket');
+    expect(cricket.map(e => e.name)).toEqual(['Alex', 'Ben']);
+    expect(cricket[0]).toMatchObject({ wins: 1, games: 1 });
+    expect(cricket[0].avgMPR).toBeCloseTo(23 / 8);
+    expect(getLeaderboard().find(e => e.name === 'Alex')).toMatchObject({ wins: 2, games: 2 });
+  });
+
+  it('reads the game back from what is stored online', () => {
+    const online = { records: { a: { name: 'Kate', gameId: 'g9', game: 'cricket', won: true, rounds: 7, totalMarks: 21 } } };
+    mergeLeaderboardData(historyFromOnline(online));
+
+    expect(getLeaderboard('cricket').map(e => e.name)).toEqual(['Kate']);
+    expect(getLeaderboard('folly').map(e => e.name)).toEqual(['Alex']);
+  });
+});
