@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  clearCacheKeepHistory, findKnownName, getLeaderboard, historyFromOnline, historyRecordKey, historyToUpload,
-  importHistoryFile, mergeLeaderboardData, recordGame, saveHistoryBackup, voidRecord,
+  clearCacheKeepHistory, findKnownName, getLeaderboard, getPlayerDetails, historyFromOnline, historyRecordKey,
+  historyToUpload, importHistoryFile, mergeLeaderboardData, recordGame, saveHistoryBackup, voidRecord,
 } from './leaderboard.js';
 import { safeKey } from './networkSync.js';
 
@@ -9,6 +9,7 @@ const HISTORY_KEY = 'jf:leaderboard';
 const history = {
   players: {
     Alex: { wins: 1, games: [{ gameId: 'g1', date: '2026-01-01', won: true, rounds: 10, totalMarks: 21 }] },
+    Sam: { wins: 0, games: [{ gameId: 'g1', date: '2026-01-01', won: false, rounds: 10, totalMarks: 12 }] },
   },
   recordedIds: { g1: true },
 };
@@ -47,13 +48,20 @@ describe('player names', () => {
             { gameId: 'g3', date: '2026-03-01', won: true, rounds: 10, totalMarks: 21 },
           ],
         },
+        Opponent: {
+          games: [
+            { gameId: 'g1', date: '2026-01-01', won: false, rounds: 10, totalMarks: 8 },
+            { gameId: 'g2', date: '2026-02-01', won: true, rounds: 10, totalMarks: 21 },
+            { gameId: 'g3', date: '2026-03-01', won: false, rounds: 10, totalMarks: 9 },
+          ],
+        },
       },
       recordedIds: {},
     }));
 
     const entries = getLeaderboard();
 
-    expect(entries).toHaveLength(1);
+    expect(entries).toHaveLength(2);
     expect(entries[0]).toMatchObject({ name: 'Alex', games: 3, wins: 2 });
     expect(entries[0].lastGame.gameId).toBe('g3');
   });
@@ -68,6 +76,13 @@ describe('player names', () => {
           ],
         },
         Slipster: { games: [{ gameId: 'g3', date: '2026-03-01', won: true, rounds: 10, totalMarks: 21 }] },
+        Opponent: {
+          games: [
+            { gameId: 'g1', date: '2026-01-01', won: false, rounds: 10, totalMarks: 10 },
+            { gameId: 'g2', date: '2026-02-01', won: true, rounds: 10, totalMarks: 21 },
+            { gameId: 'g3', date: '2026-03-01', won: false, rounds: 10, totalMarks: 12 },
+          ],
+        },
       },
       recordedIds: {},
     };
@@ -75,7 +90,7 @@ describe('player names', () => {
 
     const entries = getLeaderboard();
 
-    expect(entries).toHaveLength(1);
+    expect(entries).toHaveLength(2);
     expect(entries[0]).toMatchObject({ name: 'Slipster', games: 3, wins: 2 });
     expect(JSON.parse(localStorage.getItem(HISTORY_KEY))).toEqual(stored);
   });
@@ -85,20 +100,28 @@ describe('player names', () => {
       players: {
         Johann: { games: [{ gameId: 'g1', date: '2026-01-01', won: true, rounds: 10, totalMarks: 21 }] },
         John: { games: [{ gameId: 'g2', date: '2026-02-01', won: false, rounds: 10, totalMarks: 10 }] },
+        Opponent: {
+          games: [
+            { gameId: 'g1', date: '2026-01-01', won: false, rounds: 10, totalMarks: 9 },
+            { gameId: 'g2', date: '2026-02-01', won: true, rounds: 10, totalMarks: 21 },
+          ],
+        },
       },
       recordedIds: {},
     }));
 
     const entries = getLeaderboard();
 
-    expect(entries).toHaveLength(1);
-    expect(entries[0]).toMatchObject({ name: 'Johann', games: 2, wins: 1 });
+    expect(entries.find(e => e.name === 'Johann')).toMatchObject({ name: 'Johann', games: 2, wins: 1 });
     expect(findKnownName('john')).toBe('Johann');
   });
 
   it('shows the name to keep even if only the old name has games', () => {
     localStorage.setItem(HISTORY_KEY, JSON.stringify({
-      players: { Slip: { games: [{ gameId: 'g1', date: '2026-01-01', won: true, rounds: 10, totalMarks: 21 }] } },
+      players: {
+        Slip: { games: [{ gameId: 'g1', date: '2026-01-01', won: true, rounds: 10, totalMarks: 21 }] },
+        Opponent: { games: [{ gameId: 'g1', date: '2026-01-01', won: false, rounds: 10, totalMarks: 9 }] },
+      },
       recordedIds: {},
     }));
 
@@ -119,7 +142,7 @@ describe('clearCacheKeepHistory', () => {
     clearCacheKeepHistory();
 
     expect(JSON.parse(localStorage.getItem(HISTORY_KEY))).toEqual(history);
-    expect(getLeaderboard().map(entry => entry.name)).toEqual(['Alex']);
+    expect(getLeaderboard().map(entry => entry.name)).toEqual(['Alex', 'Sam']);
   });
 
   it('clears everything else', () => {
@@ -193,7 +216,7 @@ describe('backed-out results', () => {
     voidRecord('g9');
 
     expect(entry('Alex').wins).toBe(1);
-    expect(entry('Ben').games).toBe(0);
+    expect(entry('Ben')).toBeUndefined();
     expect(stored().voidedIds.g9).toBe(true);
   });
 
@@ -241,6 +264,7 @@ describe('history stored online', () => {
   const online = {
     records: {
       [safeKey('g2~Ben')]: { name: 'Ben', gameId: 'g2', date: '2026-02-01', won: true, rounds: 8, totalDarts: 24, totalMarks: 21, totalPerfects: 1 },
+      [safeKey('g2~Sam')]: { name: 'Sam', gameId: 'g2', date: '2026-02-01', won: false, rounds: 8, totalDarts: 24, totalMarks: 10, totalPerfects: 0 },
       [safeKey('g3~Ben')]: { name: 'Ben', gameId: 'g3', date: '2026-03-01', won: false, rounds: 9, totalDarts: 27, totalMarks: 12, totalPerfects: 0 },
     },
     voided: { [safeKey('g3')]: true },
@@ -265,15 +289,26 @@ describe('history stored online', () => {
   it('sends up games only this phone has', () => {
     const upload = historyToUpload(JSON.parse(localStorage.getItem(HISTORY_KEY)), online);
 
-    expect(upload.records).toEqual([{
-      key: 'g1~Alex',
-      record: { name: 'Alex', gameId: 'g1', date: '2026-01-01', won: true, rounds: 10, totalDarts: 0, totalMarks: 21, totalPerfects: 0 },
-    }]);
+    expect(upload.records).toEqual([
+      {
+        key: 'g1~Alex',
+        record: { name: 'Alex', gameId: 'g1', date: '2026-01-01', won: true, rounds: 10, totalDarts: 0, totalMarks: 21, totalPerfects: 0 },
+      },
+      {
+        key: 'g1~Sam',
+        record: { name: 'Sam', gameId: 'g1', date: '2026-01-01', won: false, rounds: 10, totalDarts: 0, totalMarks: 12, totalPerfects: 0 },
+      },
+    ]);
   });
 
   it('has nothing to send once everything is stored', () => {
     const local = JSON.parse(localStorage.getItem(HISTORY_KEY));
-    const stored = { records: { [safeKey(historyRecordKey('Alex', local.players.Alex.games[0]))]: {} } };
+    const stored = {
+      records: {
+        [safeKey(historyRecordKey('Alex', local.players.Alex.games[0]))]: {},
+        [safeKey(historyRecordKey('Sam', local.players.Sam.games[0]))]: {},
+      },
+    };
 
     expect(historyToUpload(local, stored)).toEqual({ records: [], voided: [] });
   });
@@ -302,13 +337,19 @@ describe('importHistoryFile', () => {
     const saved = {
       players: {
         Alex: { games: [{ gameId: 'g1', date: '2026-01-01', won: true, rounds: 10, totalMarks: 21 }] },
+        Sam: {
+          games: [
+            { gameId: 'g1', date: '2026-01-01', won: false, rounds: 10, totalMarks: 12 },
+            { gameId: 'g5', date: '2026-05-01', won: false, rounds: 7, totalMarks: 14 },
+          ],
+        },
         Kate: { games: [{ gameId: 'g5', date: '2026-05-01', won: true, rounds: 7, totalMarks: 21 }] },
       },
       recordedIds: { g1: true, g5: true },
     };
 
-    expect(await importHistoryFile(fileOf(saved))).toBe(1);
-    expect(getLeaderboard().map(e => e.name).sort()).toEqual(['Alex', 'Kate']);
+    expect(await importHistoryFile(fileOf(saved))).toBe(2);
+    expect(getLeaderboard().map(e => e.name).sort()).toEqual(['Alex', 'Kate', 'Sam']);
     expect(await importHistoryFile(fileOf(saved))).toBe(0);
   });
 
@@ -333,7 +374,17 @@ describe('recording MPR', () => {
   });
 
   it('counts marks past Bull even when no totals are passed in', () => {
-    recordGame([{ name: 'Kate', finished: true, finishedRound: 8, targetIndex: 23 }], [0], 8, {}, {}, 'g-k');
+    recordGame(
+      [
+        { name: 'Kate', finished: true, finishedRound: 8, targetIndex: 23 },
+        { name: 'Ben', finished: false, roundCompleted: 8, targetIndex: 14 },
+      ],
+      [0],
+      8,
+      {},
+      {},
+      'g-k'
+    );
 
     const kate = JSON.parse(localStorage.getItem(HISTORY_KEY)).players.Kate.games.at(-1);
     expect(kate).toMatchObject({ totalMarks: 23, rounds: 8 });
@@ -363,7 +414,7 @@ describe('Cricket results', () => {
   it("keeps Cricket out of Johann's Folly's wins and MPR, and the other way round", () => {
     playCricket();
 
-    expect(getLeaderboard('folly')).toEqual([expect.objectContaining({ name: 'Alex', wins: 1, games: 1, avgMPR: 2.1 })]);
+    expect(getLeaderboard('folly').find(e => e.name === 'Alex')).toMatchObject({ name: 'Alex', wins: 1, games: 1, avgMPR: 2.1 });
     const cricket = getLeaderboard('cricket');
     expect(cricket.map(e => e.name)).toEqual(['Alex', 'Ben']);
     expect(cricket[0]).toMatchObject({ wins: 1, games: 1 });
@@ -372,10 +423,146 @@ describe('Cricket results', () => {
   });
 
   it('reads the game back from what is stored online', () => {
-    const online = { records: { a: { name: 'Kate', gameId: 'g9', game: 'cricket', won: true, rounds: 7, totalMarks: 21 } } };
+    const online = {
+      records: {
+        a: { name: 'Kate', gameId: 'g9', game: 'cricket', won: true, rounds: 7, totalMarks: 21 },
+        b: { name: 'Ben', gameId: 'g9', game: 'cricket', won: false, rounds: 7, totalMarks: 12 },
+      },
+    };
     mergeLeaderboardData(historyFromOnline(online));
 
-    expect(getLeaderboard('cricket').map(e => e.name)).toEqual(['Kate']);
-    expect(getLeaderboard('folly').map(e => e.name)).toEqual(['Alex']);
+    expect(getLeaderboard('cricket').map(e => e.name)).toEqual(['Kate', 'Ben']);
+    expect(getLeaderboard('folly').map(e => e.name)).toEqual(['Alex', 'Sam']);
+  });
+});
+
+describe('solo game exclusion', () => {
+  it('does not record future solo games (1 player or duplicate player)', () => {
+    recordGame([{ name: 'Dover', finished: true, finishedRound: 7, targetIndex: 21 }], [0], 7, { Dover: 21 }, { Dover: 21 }, 'g-solo');
+    recordGame([{ name: 'Dover' }, { name: 'dover' }], [0], 7, {}, {}, 'g-dup');
+
+    expect(getLeaderboard().find(e => e.name === 'Dover')).toBeUndefined();
+    const stored = JSON.parse(localStorage.getItem(HISTORY_KEY));
+    expect(stored.recordedIds['g-solo']).toBeUndefined();
+    expect(stored.recordedIds['g-dup']).toBeUndefined();
+  });
+
+  it('filters past solo games out of leaderboard, player details, and online upload', () => {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify({
+      players: {
+        Alex: {
+          games: [
+            { gameId: 'g-solo-old', date: '2026-01-01', won: true, rounds: 6, totalMarks: 21, totalPerfects: 2 },
+            { gameId: 'g-multi', date: '2026-01-02', won: true, rounds: 9, totalMarks: 21, totalPerfects: 1 },
+          ],
+        },
+        Ben: {
+          games: [
+            { gameId: 'g-multi', date: '2026-01-02', won: false, rounds: 9, totalMarks: 14, totalPerfects: 0 },
+          ],
+        },
+      },
+      recordedIds: { 'g-solo-old': true, 'g-multi': true },
+    }));
+
+    const board = getLeaderboard();
+    expect(board.find(e => e.name === 'Alex')).toMatchObject({ wins: 1, games: 1, lowestRoundWin: 9, totalPerfects: 1 });
+
+    const details = getPlayerDetails('Alex');
+    expect(details.games).toBe(1);
+    expect(details.gameHistory.map(g => g.gameId)).toEqual(['g-multi']);
+
+    const upload = historyToUpload(JSON.parse(localStorage.getItem(HISTORY_KEY)), {});
+    expect(upload.records.some(r => r.record.gameId === 'g-solo-old')).toBe(false);
+    expect(upload.records.some(r => r.record.gameId === 'g-multi')).toBe(true);
+  });
+});
+
+describe('robust leaderboard and player details stats', () => {
+  it('computes winPct, lowestRoundWin, avgPerfects, totalPerfects, hardestNumber, throwing %, and H2H', () => {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify({ players: {}, recordedIds: {} }));
+
+    recordGame(
+      [
+        { name: 'Dover', finished: true, finishedRound: 7, targetIndex: 22, perfectCount: 2 },
+        { name: 'Slipster', finished: false, roundCompleted: 7, targetIndex: 15, perfectCount: 0 },
+      ],
+      [0],
+      7,
+      { Dover: 22, Slipster: 15 },
+      { Dover: 24, Slipster: 21 },
+      'm1',
+      { Dover: 7, Slipster: 7 },
+      'folly',
+      {
+        dartCountsMap: {
+          Dover: { miss: 8, single: 10, double: 4, triple: 2 },
+          Slipster: { miss: 12, single: 7, double: 2, triple: 0 },
+        },
+        targetStatsMap: {
+          Dover: { '20': { d: 3, h: 3 }, '17': { d: 5, h: 1 }, Bull: { d: 4, h: 1 } },
+          Slipster: { '20': { d: 6, h: 1 }, '19': { d: 3, h: 2 } },
+        },
+      }
+    );
+
+    recordGame(
+      [
+        { name: 'Dover', finished: false, roundCompleted: 8, targetIndex: 16, perfectCount: 0 },
+        { name: 'Slipster', finished: true, finishedRound: 8, targetIndex: 21, perfectCount: 1 },
+      ],
+      [1],
+      8,
+      { Dover: 16, Slipster: 21 },
+      { Dover: 24, Slipster: 24 },
+      'm2',
+      { Dover: 8, Slipster: 8 },
+      'folly',
+      {
+        dartCountsMap: {
+          Dover: { miss: 12, single: 8, double: 2, triple: 2 },
+          Slipster: { miss: 9, single: 10, double: 3, triple: 2 },
+        },
+        targetStatsMap: {
+          Dover: { '20': { d: 3, h: 2 }, '17': { d: 5, h: 0 } },
+          Slipster: { '20': { d: 4, h: 1 }, '19': { d: 3, h: 3 } },
+        },
+      }
+    );
+
+    const board = getLeaderboard('folly');
+    const dover = board.find(e => e.name === 'Dover');
+    expect(dover).toMatchObject({
+      wins: 1,
+      losses: 1,
+      games: 2,
+      winPct: 50,
+      lowestRoundWin: 7,
+      totalPerfects: 2,
+      avgPerfects: 1,
+    });
+    // Dover hit 1/10 (10%) on 17 vs 1/4 (25%) on Bull -> hardest is 17
+    expect(dover.hardestNumber).toMatchObject({ target: '17', darts: 10, hits: 1, misses: 9, hitPct: 10 });
+
+    const details = getPlayerDetails('Dover', 'folly');
+    expect(details.bestNumber).toMatchObject({ target: '20', darts: 6, hits: 5 });
+    expect(details.throwing).toMatchObject({
+      trackedGames: 2,
+      trackedDarts: 48,
+      miss: 20,
+      single: 18,
+      double: 6,
+      triple: 4,
+      hits: 28,
+    });
+    expect(details.throwing.hitPct).toBeCloseTo((28 / 48) * 100);
+    expect(details.currentStreak).toEqual({ type: 'L', count: 1 });
+    expect(details.longestWinStreak).toBe(1);
+    expect(details.recentForm).toEqual(['W', 'L']);
+    expect(details.opponents).toHaveLength(1);
+    expect(details.opponents[0]).toMatchObject({ name: 'Slipster', games: 2, ahead: 1, behind: 1, playerWins: 1, oppWins: 1 });
+    expect(details.gameHistory).toHaveLength(2);
+    expect(details.gameHistory[0].gameId).toBe('m2');
+    expect(details.gameHistory[0].winnerNames).toEqual(['Slipster']);
   });
 });

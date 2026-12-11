@@ -6,7 +6,7 @@ import {
   subscribeHistory,
   subscribeOlderPhonesHistory,
 } from './networkSync.js';
-import { getPlayerMarks } from './gameLogic.js';
+import { CRICKET_SEQUENCE, TARGET_SEQUENCE, getPlayerMarks } from './gameLogic.js';
 
 const STORAGE_KEY = 'jf:leaderboard';
 const CHANNEL_NAME = 'jf:leaderboard';
@@ -187,6 +187,170 @@ export function historyRecordKey(name, game) {
   return `${game.gameId || game.date}~${name}`;
 }
 
+function matchKeyFor(game) {
+  return game?.gameId || game?.date || '';
+}
+
+function normalizeDartCounts(counts) {
+  if (!counts || typeof counts !== 'object') return null;
+  const miss = Number(counts.miss) || 0;
+  const single = Number(counts.single) || 0;
+  const double = Number(counts.double) || 0;
+  const triple = Number(counts.triple) || 0;
+  if (miss + single + double + triple <= 0) return null;
+  return { miss, single, double, triple };
+}
+
+function normalizeTargetStats(stats) {
+  if (!stats || typeof stats !== 'object') return null;
+  const clean = {};
+  let hasAny = false;
+  Object.entries(stats).forEach(([target, entry]) => {
+    const d = Number(entry?.d ?? entry?.darts) || 0;
+    const h = Number(entry?.h ?? entry?.hits) || 0;
+    if (d > 0) {
+      clean[target] = { d, h: Math.min(h, d) };
+      hasAny = true;
+    }
+  });
+  return hasAny ? clean : null;
+}
+
+/**
+ * Indexes every non-voided match across all players so we can identify multiplayer
+ * vs solo games (including historical games recorded before playerCount existed)
+ * and compute head-to-head matchups.
+ */
+function indexMatches(playersMap, voidedIds) {
+  const participantsByMatch = new Map(); // matchKey -> Set<playerKey>
+  const entriesByMatch = new Map(); // matchKey -> Map<playerKey, { key, name, game }>
+
+  Object.entries(playersMap || {})
+    .filter(([name]) => name && name !== 'players' && name !== 'recordedIds')
+    .forEach(([name, stats]) => {
+      const pKey = playerKey(name);
+      if (!pKey || !Array.isArray(stats?.games)) return;
+      const displayName = preferredName(name);
+      stats.games.forEach(g => {
+        if (!g || (g.gameId && voidedIds?.[g.gameId])) return;
+        const mKey = matchKeyFor(g);
+        if (!mKey) return;
+        if (!participantsByMatch.has(mKey)) participantsByMatch.set(mKey, new Set());
+        participantsByMatch.get(mKey).add(pKey);
+
+        if (!entriesByMatch.has(mKey)) entriesByMatch.set(mKey, new Map());
+        const matchEntries = entriesByMatch.get(mKey);
+        if (!matchEntries.has(pKey)) {
+          matchEntries.set(pKey, { key: pKey, name: displayName, game: g });
+        }
+      });
+    });
+
+  return { participantsByMatch, entriesByMatch };
+}
+
+/** True when a stored game record came from a 1-player solo game. */
+function isSoloRecord(game, participantsByMatch) {
+  if (!game) return true;
+  if (typeof game.playerCount === 'number') return game.playerCount < 2;
+  // Legacy records before playerCount existed: a loss cannot be solo; a win where
+  // only one distinct player appears in that match across the league history is solo.
+  if (!game.won) return false;
+  const mKey = matchKeyFor(game);
+  if (!mKey) return true;
+  return (participantsByMatch.get(mKey)?.size ?? 0) < 2;
+}
+
+function summarizeTargets(games, gameType) {
+  const totals = new Map();
+  games.forEach(g => {
+    const ts = normalizeTargetStats(g?.targetStats);
+    if (!ts) return;
+    Object.entries(ts).forEach(([target, { d, h }]) => {
+      const cur = totals.get(target) ?? { d: 0, h: 0 };
+      cur.d += d;
+      cur.h += h;
+      totals.set(target, cur);
+    });
+  });
+
+  if (totals.size === 0) {
+    return { targetBreakdown: [], hardestNumber: null, bestNumber: null };
+  }
+
+  const order = (gameType === 'cricket' ? CRICKET_SEQUENCE : TARGET_SEQUENCE).map(String);
+  const rankOf = (target) => {
+    const idx = order.indexOf(target);
+    return idx >= 0 ? idx : order.length + 1;
+  };
+
+  const targetBreakdown = [...totals.entries()]
+    .map(([target, { d, h }]) => ({
+      target,
+      darts: d,
+      hits: h,
+      misses: d - h,
+      hitPct: d > 0 ? (h / d) * 100 : 0,
+    }))
+    .sort((a, b) => rankOf(a.target) - rankOf(b.target) || a.target.localeCompare(b.target));
+
+  // Hardest number: lowest hit % among targets the player has actually missed,
+  // preferring targets with at least 3 darts thrown so a single fluke miss doesn't dominate.
+  const missedTargets = targetBreakdown.filter(t => t.misses > 0);
+  const sampleMissed = missedTargets.filter(t => t.darts >= 3);
+  const hardPool = sampleMissed.length > 0 ? sampleMissed : missedTargets;
+  const hardestNumber = hardPool.length > 0
+    ? [...hardPool].sort((a, b) => a.hitPct - b.hitPct || b.misses - a.misses || b.darts - a.darts)[0]
+    : null;
+
+  // Best number: highest hit % among targets with at least 1 hit (preferring >= 3 darts).
+  const hitTargets = targetBreakdown.filter(t => t.hits > 0);
+  const sampleHit = hitTargets.filter(t => t.darts >= 3);
+  const bestPool = sampleHit.length > 0 ? sampleHit : hitTargets;
+  const bestNumber = bestPool.length > 0
+    ? [...bestPool].sort((a, b) => b.hitPct - a.hitPct || b.hits - a.hits || b.darts - a.darts)[0]
+    : null;
+
+  return { targetBreakdown, hardestNumber, bestNumber };
+}
+
+function summarizeThrowing(games) {
+  let trackedGames = 0;
+  let miss = 0;
+  let single = 0;
+  let double = 0;
+  let triple = 0;
+
+  games.forEach(g => {
+    const c = normalizeDartCounts(g?.dartCounts);
+    if (!c) return;
+    trackedGames += 1;
+    miss += c.miss;
+    single += c.single;
+    double += c.double;
+    triple += c.triple;
+  });
+
+  const trackedDarts = miss + single + double + triple;
+  const hits = single + double + triple;
+  const pct = (n) => (trackedDarts > 0 ? (n / trackedDarts) * 100 : null);
+
+  return {
+    trackedGames,
+    trackedDarts,
+    hits,
+    miss,
+    single,
+    double,
+    triple,
+    hitPct: pct(hits),
+    missPct: pct(miss),
+    singlePct: pct(single),
+    doublePct: pct(double),
+    triplePct: pct(triple),
+  };
+}
+
 // One player's result from one game, as it's stored online.
 function toRecord(name, game) {
   const record = {
@@ -200,6 +364,11 @@ function toRecord(name, game) {
   };
   if (game.gameId) record.gameId = game.gameId;
   if (game.game && game.game !== 'folly') record.game = game.game;
+  if (typeof game.playerCount === 'number' && game.playerCount >= 2) record.playerCount = game.playerCount;
+  const dartCounts = normalizeDartCounts(game.dartCounts);
+  if (dartCounts) record.dartCounts = dartCounts;
+  const targetStats = normalizeTargetStats(game.targetStats);
+  if (targetStats) record.targetStats = targetStats;
   return record;
 }
 
@@ -236,11 +405,13 @@ export function historyToUpload(localData, online) {
   const stored = new Set(Object.keys(online?.records ?? {}));
   const voidedOnline = new Set(Object.keys(online?.voided ?? {}).map(decodeKey));
   const voided = localData?.voidedIds ?? {};
+  const { participantsByMatch } = indexMatches(localData?.players, voided);
   const records = [];
   Object.entries(localData?.players ?? {}).forEach(([name, stats]) => {
     if (!name || !Array.isArray(stats?.games)) return;
     stats.games.forEach(game => {
       if (!game || (game.gameId && voided[game.gameId])) return;
+      if (isSoloRecord(game, participantsByMatch)) return;
       const key = historyRecordKey(name, game);
       if (!stored.has(safeKey(key))) records.push({ key, record: toRecord(name, game) });
     });
@@ -297,11 +468,17 @@ if (typeof window !== 'undefined' && import.meta.env?.MODE !== 'test') {
 }
 
 /**
- * Record a completed game's stats for every logged player.
+ * Record a completed multiplayer game's stats for every logged player.
+ * Solo games (fewer than 2 distinct players) are excluded from the leaderboard.
  * Deduplicates by gameId so each device records the game exactly once.
  */
-export function recordGame(players, winnerIndices, totalRounds, marksPerPlayer, dartsPerPlayer, gameId, roundsPerPlayer, gameType = 'folly') {
-  if (!players || !Array.isArray(players) || !winnerIndices || !Array.isArray(winnerIndices) || winnerIndices.length === 0) {
+export function recordGame(players, winnerIndices, totalRounds, marksPerPlayer, dartsPerPlayer, gameId, roundsPerPlayer, gameType = 'folly', extraStats = {}) {
+  if (!players || !Array.isArray(players) || players.length < 2 || !winnerIndices || !Array.isArray(winnerIndices) || winnerIndices.length === 0) {
+    return;
+  }
+
+  const distinctPlayers = new Set(players.map(p => playerKey(p?.name)).filter(Boolean));
+  if (distinctPlayers.size < 2) {
     return;
   }
 
@@ -340,7 +517,12 @@ export function recordGame(players, winnerIndices, totalRounds, marksPerPlayer, 
       totalDarts: darts,
       totalMarks: marks,
       totalPerfects: perfects,
+      playerCount: players.length,
     };
+    const dartCounts = normalizeDartCounts(extraStats?.dartCountsMap?.[name] ?? player.dartCounts);
+    if (dartCounts) game.dartCounts = dartCounts;
+    const targetStats = normalizeTargetStats(extraStats?.targetStatsMap?.[name] ?? player.targetStats);
+    if (targetStats) game.targetStats = targetStats;
     // Results with no game noted are Johann's Folly, which is all there was before Cricket.
     if (gameType === 'cricket') game.game = 'cricket';
     data.players[name].games.push(game);
@@ -367,13 +549,9 @@ export function gameOfRecord(game) {
   return game?.game === 'cricket' ? 'cricket' : 'folly';
 }
 
-/**
- * Returns an array of player stats sorted by wins (desc), then avgMPR (desc), counting
- * only one game's results if a game type is given.
- */
-export function getLeaderboard(gameType = null) {
-  const data = loadRaw();
+function collectPlayerGroups(data, gameType = null) {
   const playersMap = data.players || data;
+  const { participantsByMatch, entriesByMatch } = indexMatches(playersMap, data.voidedIds);
 
   // Merged names, and spellings that differ only by capitalization, are the same player.
   const playersByKey = new Map();
@@ -382,11 +560,14 @@ export function getLeaderboard(gameType = null) {
     .forEach(([name, stats]) => {
       const key = playerKey(name);
       const displayName = preferredName(name);
-      const games = (stats.games ?? []).filter(g => !(g?.gameId && data.voidedIds?.[g.gameId]) &&
-        (!gameType || gameOfRecord(g) === gameType));
+      const games = (stats.games ?? []).filter(g =>
+        !(g?.gameId && data.voidedIds?.[g.gameId]) &&
+        !isSoloRecord(g, participantsByMatch) &&
+        (!gameType || gameOfRecord(g) === gameType)
+      );
       const existing = playersByKey.get(key);
       if (!existing) {
-        playersByKey.set(key, { name: displayName, games: [...games] });
+        playersByKey.set(key, { key, name: displayName, games: [...games] });
         return;
       }
       if (games.length > existing.games.length) existing.name = displayName;
@@ -394,35 +575,275 @@ export function getLeaderboard(gameType = null) {
         .sort((a, b) => (a.date ?? '').localeCompare(b.date ?? ''));
     });
 
+  return { playersByKey, participantsByMatch, entriesByMatch };
+}
+
+/**
+ * Returns an array of player stats sorted by wins (desc), then avgMPR (desc), counting
+ * only multiplayer results (and only one game's results if a game type is given).
+ */
+export function getLeaderboard(gameType = null) {
+  const data = loadRaw();
+  const { playersByKey } = collectPlayerGroups(data, gameType);
+
   return [...playersByKey.values()]
-    .filter(({ games }) => !gameType || games.length > 0)
+    .filter(({ games }) => games.length > 0)
     .map(({ name, games }) => {
       const totalMarks = games.reduce((s, g) => s + (g.totalMarks || 0), 0);
       const totalRounds = games.reduce((s, g) => s + (g.rounds || 0), 0);
       const totalPerfects = games.reduce((s, g) => s + (g.totalPerfects || 0), 0);
-      const wins = games.filter(g => g.won).length;
+      const winningGames = games.filter(g => g.won);
+      const wins = winningGames.length;
+      const losses = games.length - wins;
+      const winPct = games.length > 0 ? (wins / games.length) * 100 : 0;
       const avgMPR = games.length > 0 && totalRounds > 0 ? totalMarks / totalRounds : 0;
       const avgRounds = games.length > 0 ? totalRounds / games.length : 0;
+      const avgPerfects = games.length > 0 ? totalPerfects / games.length : 0;
+      const winningRounds = winningGames.map(g => g.rounds).filter(r => r > 0);
+      const lowestRoundWin = winningRounds.length > 0 ? Math.min(...winningRounds) : null;
+      const { hardestNumber } = summarizeTargets(games, gameType || 'folly');
       const lastGame = games.length > 0 ? games[games.length - 1] : null;
 
       return {
         name,
         wins,
+        losses,
         games: games.length,
+        winPct,
         avgMPR,
         avgRounds,
+        lowestRoundWin,
         totalPerfects,
+        avgPerfects,
+        hardestNumber,
         lastGame,
       };
     })
     .sort((a, b) => b.wins - a.wins || b.avgMPR - a.avgMPR);
 }
 
+/**
+ * Returns a detailed stat profile for a single player in the league history,
+ * including throwing percentages, per-number accuracy, streaks, head-to-head
+ * records against opponents, and match history.
+ */
+export function getPlayerDetails(playerName, gameType = null) {
+  const targetKey = playerKey(playerName);
+  if (!targetKey) return null;
+
+  const data = loadRaw();
+  const { playersByKey, entriesByMatch } = collectPlayerGroups(data, gameType);
+  const allGroups = collectPlayerGroups(data, null).playersByKey;
+  const allGamesForPlayer = allGroups.get(targetKey)?.games ?? [];
+  const gameCounts = {
+    folly: allGamesForPlayer.filter(g => gameOfRecord(g) === 'folly').length,
+    cricket: allGamesForPlayer.filter(g => gameOfRecord(g) === 'cricket').length,
+  };
+
+  const group = playersByKey.get(targetKey);
+  const displayName = group?.name ?? allGroups.get(targetKey)?.name ?? preferredName(playerName);
+  const games = group?.games ?? [];
+
+  const totalMarks = games.reduce((s, g) => s + (g.totalMarks || 0), 0);
+  const totalRounds = games.reduce((s, g) => s + (g.rounds || 0), 0);
+  const totalDarts = games.reduce((s, g) => s + (g.totalDarts || 0), 0);
+  const totalPerfects = games.reduce((s, g) => s + (g.totalPerfects || 0), 0);
+
+  const winningGames = games.filter(g => g.won);
+  const losingGames = games.filter(g => !g.won);
+  const wins = winningGames.length;
+  const losses = losingGames.length;
+  const winPct = games.length > 0 ? (wins / games.length) * 100 : 0;
+  const avgMPR = totalRounds > 0 ? totalMarks / totalRounds : 0;
+  const avgRounds = games.length > 0 ? totalRounds / games.length : 0;
+  const avgPerfects = games.length > 0 ? totalPerfects / games.length : 0;
+  const marksPerDart = totalDarts > 0 ? totalMarks / totalDarts : null;
+  const perfectRatePerRound = totalRounds > 0 ? (totalPerfects / totalRounds) * 100 : 0;
+
+  const winningRounds = winningGames.map(g => g.rounds).filter(r => r > 0);
+  const losingRounds = losingGames.map(g => g.rounds).filter(r => r > 0);
+  const lowestRoundWin = winningRounds.length > 0 ? Math.min(...winningRounds) : null;
+  const highestRoundWin = winningRounds.length > 0 ? Math.max(...winningRounds) : null;
+  const avgWinRounds = winningRounds.length > 0 ? winningRounds.reduce((a, b) => a + b, 0) / winningRounds.length : null;
+  const avgLossRounds = losingRounds.length > 0 ? losingRounds.reduce((a, b) => a + b, 0) / losingRounds.length : null;
+
+  const mprs = games.filter(g => g.rounds > 0).map(g => (g.totalMarks || 0) / g.rounds);
+  const bestGameMPR = mprs.length > 0 ? Math.max(...mprs) : null;
+  const bestGamePerfects = games.length > 0 ? Math.max(...games.map(g => g.totalPerfects || 0)) : 0;
+  const gamesWithPerfect = games.filter(g => (g.totalPerfects || 0) > 0).length;
+  const gamesWithPerfectPct = games.length > 0 ? (gamesWithPerfect / games.length) * 100 : 0;
+
+  // Streaks & recent form
+  let longestWinStreak = 0;
+  let longestLossStreak = 0;
+  let curW = 0;
+  let curL = 0;
+  games.forEach(g => {
+    if (g.won) {
+      curW += 1;
+      curL = 0;
+      if (curW > longestWinStreak) longestWinStreak = curW;
+    } else {
+      curL += 1;
+      curW = 0;
+      if (curL > longestLossStreak) longestLossStreak = curL;
+    }
+  });
+  const currentStreak = games.length === 0
+    ? null
+    : (games[games.length - 1].won ? { type: 'W', count: curW } : { type: 'L', count: curL });
+  const recentForm = games.slice(-10).map(g => (g.won ? 'W' : 'L'));
+
+  // Throwing percentages & per-number breakdown
+  const throwing = summarizeThrowing(games);
+  const { targetBreakdown, hardestNumber, bestNumber } = summarizeTargets(games, gameType || 'folly');
+
+  // Head-to-head rivalries & enriched match history
+  const oppMap = new Map();
+  const gameHistory = [];
+
+  games.forEach(g => {
+    const mKey = matchKeyFor(g);
+    const matchEntries = mKey ? entriesByMatch.get(mKey) : null;
+    const matchOpponents = [];
+    const winnerNames = [];
+
+    if (matchEntries) {
+      matchEntries.forEach(entry => {
+        if (entry.game.won) winnerNames.push(entry.name);
+        if (entry.key === targetKey) return;
+        matchOpponents.push(entry.name);
+
+        let opp = oppMap.get(entry.key);
+        if (!opp) {
+          opp = {
+            name: entry.name,
+            games: 0,
+            ahead: 0,
+            behind: 0,
+            tied: 0,
+            playerWins: 0,
+            oppWins: 0,
+            playerMarks: 0,
+            playerRounds: 0,
+            oppMarks: 0,
+            oppRounds: 0,
+          };
+          oppMap.set(entry.key, opp);
+        }
+        opp.games += 1;
+        if (g.won) opp.playerWins += 1;
+        if (entry.game.won) opp.oppWins += 1;
+        opp.playerMarks += g.totalMarks || 0;
+        opp.playerRounds += g.rounds || 0;
+        opp.oppMarks += entry.game.totalMarks || 0;
+        opp.oppRounds += entry.game.rounds || 0;
+
+        if (g.won && !entry.game.won) {
+          opp.ahead += 1;
+        } else if (!g.won && entry.game.won) {
+          opp.behind += 1;
+        } else if ((g.totalMarks || 0) > (entry.game.totalMarks || 0)) {
+          opp.ahead += 1;
+        } else if ((g.totalMarks || 0) < (entry.game.totalMarks || 0)) {
+          opp.behind += 1;
+        } else {
+          opp.tied += 1;
+        }
+      });
+    }
+
+    gameHistory.push({
+      gameId: g.gameId || g.date,
+      date: g.date || '',
+      gameType: gameOfRecord(g),
+      won: Boolean(g.won),
+      rounds: g.rounds || 0,
+      totalMarks: g.totalMarks || 0,
+      totalDarts: g.totalDarts || 0,
+      totalPerfects: g.totalPerfects || 0,
+      mpr: g.rounds > 0 ? (g.totalMarks || 0) / g.rounds : 0,
+      opponents: matchOpponents,
+      winnerNames,
+    });
+  });
+
+  gameHistory.reverse(); // Most recent first
+
+  const opponents = [...oppMap.values()]
+    .map(opp => {
+      const decided = opp.ahead + opp.behind;
+      return {
+        name: opp.name,
+        games: opp.games,
+        ahead: opp.ahead,
+        behind: opp.behind,
+        tied: opp.tied,
+        aheadPct: decided > 0 ? (opp.ahead / decided) * 100 : 50,
+        playerWins: opp.playerWins,
+        oppWins: opp.oppWins,
+        playerAvgMPR: opp.playerRounds > 0 ? opp.playerMarks / opp.playerRounds : 0,
+        oppAvgMPR: opp.oppRounds > 0 ? opp.oppMarks / opp.oppRounds : 0,
+      };
+    })
+    .sort((a, b) => b.games - a.games || b.aheadPct - a.aheadPct);
+
+  const qualifiedOpps = opponents.filter(o => o.games >= 2 && (o.ahead + o.behind) > 0);
+  const nemesis = qualifiedOpps.filter(o => o.aheadPct < 50).sort((a, b) => a.aheadPct - b.aheadPct || b.games - a.games)[0] ?? null;
+  const favoriteOpponent = qualifiedOpps.filter(o => o.aheadPct > 50).sort((a, b) => b.aheadPct - a.aheadPct || b.games - a.games)[0] ?? null;
+
+  return {
+    name: displayName,
+    gameType,
+    gameCounts,
+    games: games.length,
+    wins,
+    losses,
+    winPct,
+    avgMPR,
+    avgRounds,
+    lowestRoundWin,
+    highestRoundWin,
+    avgWinRounds,
+    avgLossRounds,
+    totalMarks,
+    totalRounds,
+    totalDarts,
+    marksPerDart,
+    totalPerfects,
+    avgPerfects,
+    perfectRatePerRound,
+    bestGameMPR,
+    bestGamePerfects,
+    gamesWithPerfect,
+    gamesWithPerfectPct,
+    currentStreak,
+    longestWinStreak,
+    longestLossStreak,
+    recentForm,
+    throwing,
+    targetBreakdown,
+    hardestNumber,
+    bestNumber,
+    opponents,
+    nemesis,
+    favoriteOpponent,
+    gameHistory,
+    lastGame: games.length > 0 ? games[games.length - 1] : null,
+  };
+}
+
 /** Returns the leaderboard's spelling of a name, ignoring capitalization, or null if it's new. */
 export function findKnownName(name) {
   const key = playerKey(name);
   if (!key) return null;
-  return getLeaderboard().find(entry => playerKey(entry.name) === key)?.name ?? null;
+  const fromBoard = getLeaderboard().find(entry => playerKey(entry.name) === key)?.name;
+  if (fromBoard) return fromBoard;
+  // Also recognize players who appear in raw history (even before their first multiplayer game).
+  const data = loadRaw();
+  const playersMap = data.players || data;
+  const match = Object.keys(playersMap).find(n => n && n !== 'players' && n !== 'recordedIds' && playerKey(n) === key);
+  return match ? preferredName(match) : null;
 }
 
 /**

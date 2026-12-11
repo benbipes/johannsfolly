@@ -3,8 +3,11 @@ import { renderToString } from 'react-dom/server';
 import CodeScreen from './CodeScreen.jsx';
 import NameScreen from './NameScreen.jsx';
 import Lobby from './Lobby.jsx';
+import Leaderboard from './Leaderboard.jsx';
+import PlayerStats from './PlayerStats.jsx';
 import RoomLobby from './RoomLobby.jsx';
 import ScoringScreen from './ScoringScreen.jsx';
+import { getPlayerDetails } from '../leaderboard.js';
 
 function fakeStorage(initial = {}) {
   const items = new Map(Object.entries(initial));
@@ -190,5 +193,71 @@ describe('ScoringScreen', () => {
 
     expect(html).not.toContain('Back out Round 1');
     expect(html).toContain('scoring-action-slot');
+  });
+});
+
+describe('Leaderboard and PlayerStats', () => {
+  it('renders abbreviated stat columns, responsive portrait classes, and clickable players', () => {
+    localStorage.setItem('jf:leaderboard', JSON.stringify({
+      players: {
+        Slipster: {
+          games: [{
+            gameId: 'g1',
+            date: '2026-05-01T12:00:00.000Z',
+            won: true,
+            rounds: 8,
+            totalMarks: 22,
+            totalDarts: 24,
+            totalPerfects: 2,
+            dartCounts: { miss: 6, single: 12, double: 4, triple: 2 },
+            targetStats: { '20': { d: 3, h: 3 }, '14': { d: 5, h: 1 } },
+          }],
+        },
+        Johann: {
+          games: [{
+            gameId: 'g1',
+            date: '2026-05-01T12:00:00.000Z',
+            won: false,
+            rounds: 8,
+            totalMarks: 14,
+            totalDarts: 24,
+            totalPerfects: 0,
+          }],
+        },
+      },
+      recordedIds: { g1: true },
+    }));
+
+    const boardHtml = renderToString(<Leaderboard onClose={() => {}} />).replaceAll('<!-- -->', '');
+    expect(boardHtml).toContain('Win%');
+    expect(boardHtml).toContain('Low');
+    expect(boardHtml).toContain('Perf');
+    expect(boardHtml).toContain('Avg P');
+    expect(boardHtml).toContain('Hard #');
+    expect(boardHtml).toContain('lb-col-wide');
+    expect(boardHtml).toContain('lb-player-btn');
+    expect(boardHtml).toContain('100%');
+    expect(boardHtml).toContain('14');
+
+    const details = getPlayerDetails('Slipster', 'folly');
+    const detailHtml = renderToString(
+      <PlayerStats
+        details={details}
+        gameType="folly"
+        onChangeGameType={() => {}}
+        onSelectPlayer={() => {}}
+        onBack={() => {}}
+        onClose={() => {}}
+      />
+    ).replaceAll('<!-- -->', '');
+
+    expect(detailHtml).toContain('Slipster');
+    expect(detailHtml).toContain('Throwing Percentages');
+    expect(detailHtml).toContain('75.0%'); // 18/24 hits
+    expect(detailHtml).toContain('Accuracy by Number');
+    expect(detailHtml).toContain('Hardest:');
+    expect(detailHtml).toContain('Head-to-Head vs League');
+    expect(detailHtml).toContain('Johann');
+    expect(detailHtml).toContain('Game History');
   });
 });

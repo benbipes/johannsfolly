@@ -1,9 +1,14 @@
-import { useState, useEffect, useRef } from 'react';
-import { getLeaderboard, importHistoryFile, onHistoryChange, saveHistoryBackup } from '../leaderboard.js';
+import { useState, useEffect, useRef, useMemo } from 'react';
+import { getLeaderboard, getPlayerDetails, importHistoryFile, onHistoryChange, saveHistoryBackup } from '../leaderboard.js';
 import { GAME_NAMES } from '../gameLogic.js';
+import PlayerStats from './PlayerStats.jsx';
 
 function fmt(n, decimals = 1) {
   return Number.isFinite(n) ? n.toFixed(decimals) : '—';
+}
+
+function fmtPct(n) {
+  return Number.isFinite(n) ? `${Math.round(n)}%` : '—';
 }
 
 function relativeDate(isoString) {
@@ -18,27 +23,75 @@ function relativeDate(isoString) {
   return `${days}d ago`;
 }
 
+const SORT_COLUMNS = [
+  { key: 'wins', label: 'W', title: 'Wins', wide: false, ascDefault: false },
+  { key: 'winPct', label: 'Win%', title: 'Win percentage', wide: false, ascDefault: false },
+  { key: 'avgMPR', label: 'MPR', title: 'Average marks per round', wide: false, ascDefault: false },
+  { key: 'lowestRoundWin', label: 'Low', title: 'Lowest round win', wide: true, ascDefault: true },
+  { key: 'avgRounds', label: 'Rds', title: 'Average rounds per game', wide: true, ascDefault: true },
+  { key: 'totalPerfects', label: 'Perf', title: 'Total perfect throws', wide: true, ascDefault: false },
+  { key: 'avgPerfects', label: 'Avg P', title: 'Average perfect throws per game', wide: true, ascDefault: false },
+];
+
 export default function Leaderboard({ onClose, initialGame = 'folly' }) {
-  const [entries, setEntries] = useState([]);
-  const [hasHistory, setHasHistory] = useState(false);
-  // Each game has its own wins and MPR.
+  // Each game has its own wins, MPR, and per-number stats.
   const [gameType, setGameType] = useState(initialGame);
+  const [selectedPlayer, setSelectedPlayer] = useState(null);
+  const [revision, setRevision] = useState(0);
+  const [sortBy, setSortBy] = useState('wins');
+  const [sortDir, setSortDir] = useState('desc');
   const [importMessage, setImportMessage] = useState('');
   const fileInputRef = useRef(null);
 
   useEffect(() => {
-    const refresh = () => {
-      setEntries(getLeaderboard(gameType));
-      setHasHistory(getLeaderboard().length > 0);
-    };
-    refresh();
+    const refresh = () => setRevision(r => r + 1);
     const stopWatching = onHistoryChange(refresh);
     const id = setInterval(refresh, 2000);
     return () => {
       stopWatching();
       clearInterval(id);
     };
-  }, [gameType]);
+  }, []);
+
+  const entries = useMemo(() => {
+    void revision;
+    return getLeaderboard(gameType);
+  }, [gameType, revision]);
+
+  const hasHistory = useMemo(() => {
+    void revision;
+    return getLeaderboard().length > 0;
+  }, [revision]);
+
+  const playerDetails = useMemo(() => {
+    void revision;
+    return selectedPlayer ? getPlayerDetails(selectedPlayer, gameType) : null;
+  }, [selectedPlayer, gameType, revision]);
+
+  function handleSort(colKey, ascDefault) {
+    if (sortBy === colKey) {
+      setSortDir(prev => (prev === 'desc' ? 'asc' : 'desc'));
+    } else {
+      setSortBy(colKey);
+      setSortDir(ascDefault ? 'asc' : 'desc');
+    }
+  }
+
+  const sortedEntries = useMemo(() => {
+    const list = [...entries];
+    const dir = sortDir === 'asc' ? 1 : -1;
+    list.sort((a, b) => {
+      const av = a[sortBy];
+      const bv = b[sortBy];
+      // Put missing values (e.g. players with 0 wins for lowestRoundWin) at the bottom.
+      if (av == null && bv == null) return b.wins - a.wins || b.avgMPR - a.avgMPR;
+      if (av == null) return 1;
+      if (bv == null) return -1;
+      if (av !== bv) return (av - bv) * dir;
+      return b.wins - a.wins || b.avgMPR - a.avgMPR;
+    });
+    return list;
+  }, [entries, sortBy, sortDir]);
 
   async function handleImport(event) {
     const file = event.target.files?.[0];
@@ -51,28 +104,40 @@ export default function Leaderboard({ onClose, initialGame = 'folly' }) {
       setImportMessage(added > 0
         ? `Added ${added} game${added === 1 ? '' : 's'} from the file.`
         : 'Every game in that file was already here.');
-      setEntries(getLeaderboard(gameType));
-      setHasHistory(getLeaderboard().length > 0);
+      setRevision(r => r + 1);
     }
   }
 
+  if (selectedPlayer && playerDetails) {
+    return (
+      <PlayerStats
+        details={playerDetails}
+        gameType={gameType}
+        onChangeGameType={setGameType}
+        onSelectPlayer={name => setSelectedPlayer(name)}
+        onBack={() => setSelectedPlayer(null)}
+        onClose={onClose}
+      />
+    );
+  }
+
   return (
-    <div className="screen">
+    <div className="screen leaderboard-screen">
       {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-        <h2 style={{ flex: 1, color: 'var(--accent)' }}>🏆 Leaderboard</h2>
+      <div className="lb-header">
+        <h2 className="lb-title">🏆 Leaderboard</h2>
         {hasHistory && (
           <button
-            className="btn-secondary"
-            style={{ padding: '0.4rem 0.75rem', fontSize: '0.85rem' }}
+            type="button"
+            className="btn-secondary lb-header-btn"
             onClick={saveHistoryBackup}
           >
-            💾 Save history
+            💾 Save
           </button>
         )}
         <button
-          className="btn-secondary"
-          style={{ padding: '0.4rem 0.75rem', fontSize: '0.85rem' }}
+          type="button"
+          className="btn-secondary lb-header-btn"
           onClick={onClose}
         >
           ✕ Close
@@ -94,62 +159,107 @@ export default function Leaderboard({ onClose, initialGame = 'folly' }) {
         ))}
       </div>
 
-      {entries.length === 0 ? (
+      {sortedEntries.length === 0 ? (
         <div className="card" style={{ textAlign: 'center', padding: '2rem 1rem' }}>
           <p style={{ fontSize: '2rem', marginBottom: '0.5rem' }}>📭</p>
-          <p style={{ color: 'var(--muted)' }}>No {GAME_NAMES[gameType]} games recorded yet.</p>
+          <p style={{ color: 'var(--muted)' }}>No multiplayer {GAME_NAMES[gameType]} games recorded yet.</p>
           <p style={{ color: 'var(--muted)', fontSize: '0.85rem', marginTop: '0.25rem' }}>
-            Stats are saved after each completed game.
+            Multiplayer stats are saved after each completed game (solo games are not counted).
           </p>
         </div>
       ) : (
         <>
+          <p className="lb-hint">
+            Tap a player for full stats &amp; history · Solo games excluded
+            <span className="lb-portrait-hint"> · Rotate for more columns</span>
+          </p>
+
           {/* Column headers */}
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: '1fr 2.5rem 3rem 3.5rem 3.5rem',
-            gap: '0.25rem',
-            padding: '0 0.25rem',
-          }}>
-            <span className="section-title">Player</span>
-            <span className="section-title" style={{ textAlign: 'center' }}>Wins</span>
-            <span className="section-title" style={{ textAlign: 'center' }}>MPR</span>
-            <span className="section-title" style={{ textAlign: 'center' }}>Avg Rds</span>
-            <span className="section-title" style={{ textAlign: 'right' }}>Last Game</span>
+          <div className="lb-grid lb-table-head" role="row">
+            <span className="lb-head-cell lb-col-player">Player</span>
+            {SORT_COLUMNS.map(col => {
+              const isSorted = sortBy === col.key;
+              return (
+                <button
+                  key={col.key}
+                  type="button"
+                  className={`lb-head-btn${col.wide ? ' lb-col-wide' : ''}${isSorted ? ' is-sorted' : ''}`}
+                  title={col.title}
+                  onClick={() => handleSort(col.key, col.ascDefault)}
+                >
+                  {col.label}
+                  {isSorted && <span className="lb-sort-arrow">{sortDir === 'asc' ? '↑' : '↓'}</span>}
+                </button>
+              );
+            })}
+            <span
+              className="lb-head-cell lb-col-wide lb-align-right"
+              title="Hardest number to hit (lowest hit %)"
+            >
+              Hard #
+            </span>
           </div>
 
-          <div className="scoreboard-grid">
-            {entries.map((entry, idx) => (
-              <div key={entry.name} className="score-row" style={{ flexDirection: 'column', gap: '0.2rem' }}>
-                <div style={{
-                  display: 'grid',
-                  gridTemplateColumns: '1fr 2.5rem 3rem 3.5rem 3.5rem',
-                  gap: '0.25rem',
-                  width: '100%',
-                  alignItems: 'center',
-                }}>
-                  <span className="score-name">
-                    {idx === 0 && entries[0].wins > 0 ? '🥇 ' : idx === 1 && entries[1]?.wins > 0 ? '🥈 ' : idx === 2 && entries[2]?.wins > 0 ? '🥉 ' : ''}
-                    {entry.name}
+          <div className="scoreboard-grid lb-rows">
+            {sortedEntries.map((entry, idx) => (
+              <div key={entry.name} className="score-row lb-row">
+                <div className="lb-grid lb-row-main">
+                  <button
+                    type="button"
+                    className="lb-player-btn lb-col-player"
+                    onClick={() => setSelectedPlayer(entry.name)}
+                    title={`View ${entry.name}'s detailed stats`}
+                  >
+                    <span className="lb-player-name">
+                      {idx === 0 && entry.wins > 0 ? '🥇 ' : idx === 1 && entry.wins > 0 ? '🥈 ' : idx === 2 && entry.wins > 0 ? '🥉 ' : ''}
+                      {entry.name}
+                    </span>
+                    <span className="lb-player-chevron" aria-hidden="true">›</span>
+                  </button>
+
+                  <span className="lb-cell lb-wins">{entry.wins}</span>
+                  <span className="lb-cell">{fmtPct(entry.winPct)}</span>
+                  <span className="lb-cell lb-mpr">{fmt(entry.avgMPR)}</span>
+                  <span className="lb-cell lb-col-wide muted">
+                    {entry.lowestRoundWin != null ? entry.lowestRoundWin : '—'}
                   </span>
-                  <span style={{ textAlign: 'center', fontWeight: 800, color: 'var(--accent)' }}>
-                    {entry.wins}
-                  </span>
-                  <span style={{ textAlign: 'center', color: 'var(--text)' }}>
-                    {fmt(entry.avgMPR)}
-                  </span>
-                  <span style={{ textAlign: 'center', color: 'var(--muted)' }}>
+                  <span className="lb-cell lb-col-wide muted">
                     {fmt(entry.avgRounds)}
                   </span>
-                  <span style={{ textAlign: 'right', color: 'var(--muted)', fontSize: '0.8rem' }}>
-                    {entry.lastGame ? relativeDate(entry.lastGame.date) : '—'}
+                  <span className="lb-cell lb-col-wide purple">
+                    {entry.totalPerfects}
+                  </span>
+                  <span className="lb-cell lb-col-wide muted">
+                    {fmt(entry.avgPerfects)}
+                  </span>
+                  <span
+                    className="lb-cell lb-col-wide lb-align-right lb-hard"
+                    title={entry.hardestNumber
+                      ? `${entry.hardestNumber.target}: ${Math.round(entry.hardestNumber.hitPct)}% (${entry.hardestNumber.hits}/${entry.hardestNumber.darts})`
+                      : 'Tracked on new games'}
+                  >
+                    {entry.hardestNumber ? entry.hardestNumber.target : '—'}
                   </span>
                 </div>
-                <div style={{ display: 'flex', gap: '0.5rem', fontSize: '0.8rem', color: 'var(--muted)' }}>
-                  <span>{entry.games} game{entry.games !== 1 ? 's' : ''}</span>
-                  <span>· <span style={{ color: 'var(--accent2)', fontWeight: 700 }}>✨ {entry.totalPerfects || 0} Perfect{entry.totalPerfects !== 1 ? 's' : ''}</span></span>
+
+                {/* Compact sub-line: games count & last game, plus condensed highlights on portrait mobile */}
+                <div className="lb-row-sub">
+                  <span>{entry.games}g ({entry.wins}–{entry.losses})</span>
+                  <span className="lb-sub-portrait">
+                    · Low {entry.lowestRoundWin ?? '—'}
+                  </span>
+                  <span className="lb-sub-portrait purple">
+                    · ✨{entry.totalPerfects} ({fmt(entry.avgPerfects)}/g)
+                  </span>
+                  {entry.hardestNumber && (
+                    <span className="lb-sub-portrait danger">
+                      · Hard: {entry.hardestNumber.target}
+                    </span>
+                  )}
                   {entry.lastGame && (
-                    <span>· last: {entry.lastGame.won ? <span style={{ color: 'var(--accent2)' }}>Win 🏆</span> : 'Loss'} in {entry.lastGame.rounds} rds</span>
+                    <span className="lb-sub-last">
+                      · {relativeDate(entry.lastGame.date)} ({entry.lastGame.won ? 'W 🏆' : 'L'} in {entry.lastGame.rounds}r)
+                    </span>
                   )}
                 </div>
               </div>

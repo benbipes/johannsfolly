@@ -10,7 +10,7 @@ import ScoringScreen from './components/ScoringScreen.jsx';
 import PlayoffScreen from './components/PlayoffScreen.jsx';
 import LeaderboardView from './components/Leaderboard.jsx';
 
-import { BULL_INDEX, createGame, gameTypeOf, mergeGameState, getCricketClosed, getFinalStats, getPlayerMarks, getPastBullNumber, getRoundLeaders, playoffLogKey, resultRecordId, startingPlayoff, voidedRecordIds } from './gameLogic.js';
+import { BULL_INDEX, addDartCounts, addTargetStats, analyzePlayoffDarts, analyzeTurnDarts, createGame, gameTypeOf, mergeGameState, getCricketClosed, getFinalStats, getPlayerMarks, getPastBullNumber, getRoundLeaders, playoffLogKey, resultRecordId, startingPlayoff, voidedRecordIds } from './gameLogic.js';
 import { useGameSync } from './useGameSync.js';
 import { setVersionRoom } from './version.js';
 import { getSavedName, forgetName, refreshLoggedUserPresence } from './auth.js';
@@ -151,6 +151,8 @@ export default function App() {
             perfectCount: 0,
             marks: 0,
             darts: 0,
+            dartCounts: { miss: 0, single: 0, double: 0, triple: 0 },
+            targetStats: {},
             legsWon: mergedGame.legsWonMap?.[loggedInUser] || 0,
           };
           mergedGame = {
@@ -197,7 +199,11 @@ export default function App() {
             mergedGame.finalStats?.dartsMap ?? {},
             resultRecordId(mergedGame),
             mergedGame.finalStats?.roundsMap,
-            gameTypeOf(mergedGame)
+            gameTypeOf(mergedGame),
+            {
+              dartCountsMap: mergedGame.finalStats?.dartCountsMap,
+              targetStatsMap: mergedGame.finalStats?.targetStatsMap,
+            }
           );
         }
       }
@@ -286,10 +292,18 @@ export default function App() {
         darts: targetPlayer.darts,
         bullsHit: targetPlayer.bullsHit,
         legsWon: targetPlayer.legsWon,
+        dartCounts: targetPlayer.dartCounts ? { ...targetPlayer.dartCounts } : { miss: 0, single: 0, double: 0, triple: 0 },
+        targetStats: addTargetStats(targetPlayer.targetStats, null),
       };
 
       const isFinished = hitBull || Boolean(targetPlayer.finished);
       const dartsThisTurn = allDarts ? allDarts.length : 0;
+      const turnAnalysis = analyzeTurnDarts(
+        targetPlayer.targetIndex,
+        allDarts,
+        prev.tieBreaker || 'playoff',
+        gameTypeOf(prev)
+      );
 
       // Update current player's progress — finished ONLY when actually hitting Bullseye
       const players = prev.players.map((p, i) => {
@@ -308,6 +322,8 @@ export default function App() {
           marks: playerMarks,
           darts: (p.darts || 0) + dartsThisTurn,
           bullsHit: (p.bullsHit || 0) + bullsHit,
+          dartCounts: addDartCounts(p.dartCounts, turnAnalysis.dartCounts),
+          targetStats: addTargetStats(p.targetStats, turnAnalysis.targetStats),
           roundSnapshot,
         };
       });
@@ -357,9 +373,9 @@ export default function App() {
             legsWon: nextLegsWonMap[p.name] || 0,
           }));
 
-          const { marksMap, dartsMap, perfectsMap, roundsMap } = getFinalStats(prev, updatedPlayers);
-          recordGame(updatedPlayers, [winnerIdx], prev.round, marksMap, dartsMap, resultRecordId(prev), roundsMap, gameTypeOf(prev));
-          const fStats = { rounds: prev.round, marksMap, dartsMap, perfectsMap, roundsMap, legsWonMap: nextLegsWonMap };
+          const { marksMap, dartsMap, perfectsMap, roundsMap, dartCountsMap, targetStatsMap } = getFinalStats(prev, updatedPlayers);
+          recordGame(updatedPlayers, [winnerIdx], prev.round, marksMap, dartsMap, resultRecordId(prev), roundsMap, gameTypeOf(prev), { dartCountsMap, targetStatsMap });
+          const fStats = { rounds: prev.round, marksMap, dartsMap, perfectsMap, roundsMap, dartCountsMap, targetStatsMap, legsWonMap: nextLegsWonMap };
           nextView = 'winner';
           setFinalWinners([winnerIdx]);
           setFinalStats(fStats);
@@ -440,6 +456,8 @@ export default function App() {
             darts: snapshot.darts,
             bullsHit: snapshot.bullsHit,
             legsWon: snapshot.legsWon,
+            dartCounts: snapshot.dartCounts ?? targetPlayer.dartCounts,
+            targetStats: snapshot.targetStats ?? targetPlayer.targetStats,
             roundSnapshot: null,
             backoutAt: backoutTimestamp,
           }
@@ -520,7 +538,7 @@ export default function App() {
     });
   }, []);
 
-  const handlePlayoffSubmit = useCallback((scoringPlayerIdx, score, darts = 3) => {
+  const handlePlayoffSubmit = useCallback((scoringPlayerIdx, score, darts = 3, allPlayoffDarts = null) => {
     setGame(prev => {
       if (!prev) return prev;
       const nextScores = { ...prev.playoffScores, [scoringPlayerIdx]: score };
@@ -528,11 +546,25 @@ export default function App() {
       setPlayoffScores(nextScores);
       setPlayoffSubmitted(nextSubmitted);
 
+      const targetLabel = (prev.playoffStyle === 'bulls' || prev.playoffNumber === 'Bull' || prev.playoffNumber === 25)
+        ? 'Bull'
+        : prev.playoffNumber;
+      const playoffAnalysis = Array.isArray(allPlayoffDarts) && allPlayoffDarts.length > 0
+        ? analyzePlayoffDarts(targetLabel, allPlayoffDarts)
+        : null;
+
       const updated = {
         ...prev,
         playoffScores: nextScores,
         playoffSubmitted: nextSubmitted,
-        playoffLog: { ...prev.playoffLog, [playoffLogKey(prev, scoringPlayerIdx)]: { marks: score, darts } },
+        playoffLog: {
+          ...prev.playoffLog,
+          [playoffLogKey(prev, scoringPlayerIdx)]: {
+            marks: score,
+            darts,
+            ...(playoffAnalysis ? { dartCounts: playoffAnalysis.dartCounts, targetStats: playoffAnalysis.targetStats } : {}),
+          },
+        },
       };
 
       const participants = updated.playoffPlayers || [];
@@ -555,11 +587,11 @@ export default function App() {
             legsWon: nextLegsWonMap[p.name] || 0,
           }));
 
-          const { marksMap, dartsMap, perfectsMap, roundsMap } = getFinalStats(updated, updatedPlayers);
+          const { marksMap, dartsMap, perfectsMap, roundsMap, dartCountsMap, targetStatsMap } = getFinalStats(updated, updatedPlayers);
           const regulationRounds = updated.players[winnerIdx]?.finishedRound ?? updated.round ?? 1;
-          recordGame(updatedPlayers, [winnerIdx], regulationRounds, marksMap, dartsMap, resultRecordId(updated), roundsMap, gameTypeOf(updated));
+          recordGame(updatedPlayers, [winnerIdx], regulationRounds, marksMap, dartsMap, resultRecordId(updated), roundsMap, gameTypeOf(updated), { dartCountsMap, targetStatsMap });
 
-          const fStats = { rounds: regulationRounds, marksMap, dartsMap, perfectsMap, roundsMap, legsWonMap: nextLegsWonMap };
+          const fStats = { rounds: regulationRounds, marksMap, dartsMap, perfectsMap, roundsMap, dartCountsMap, targetStatsMap, legsWonMap: nextLegsWonMap };
           setFinalWinners([winnerIdx]);
           setFinalStats(fStats);
           setView('winner');
@@ -623,12 +655,12 @@ export default function App() {
         legsWon: nextLegsWonMap[p.name] || 0,
       }));
 
-      const { marksMap, dartsMap, perfectsMap, roundsMap } = getFinalStats(prev, updatedPlayers);
+      const { marksMap, dartsMap, perfectsMap, roundsMap, dartCountsMap, targetStatsMap } = getFinalStats(prev, updatedPlayers);
       const winnerIdx = winners[0];
       const regulationRounds = (winnerIdx !== undefined ? prev.players[winnerIdx]?.finishedRound : null) ?? prev.round ?? 1;
-      recordGame(updatedPlayers, winners, regulationRounds, marksMap, dartsMap, resultRecordId(prev), roundsMap, gameTypeOf(prev));
+      recordGame(updatedPlayers, winners, regulationRounds, marksMap, dartsMap, resultRecordId(prev), roundsMap, gameTypeOf(prev), { dartCountsMap, targetStatsMap });
 
-      const fStats = { rounds: regulationRounds, marksMap, dartsMap, perfectsMap, roundsMap, legsWonMap: nextLegsWonMap };
+      const fStats = { rounds: regulationRounds, marksMap, dartsMap, perfectsMap, roundsMap, dartCountsMap, targetStatsMap, legsWonMap: nextLegsWonMap };
       setFinalWinners(winners);
       setFinalStats(fStats);
       setPlayoffScores(scores);

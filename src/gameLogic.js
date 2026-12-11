@@ -104,6 +104,8 @@ export function createPlayer(name, legsWon = 0) {
     darts: 0,
     bullsHit: 0,
     legsWon: legsWon || 0,
+    dartCounts: { miss: 0, single: 0, double: 0, triple: 0 },
+    targetStats: {},
     roundSnapshot: null,
   };
 }
@@ -208,6 +210,100 @@ function processCricketDarts(startIndex, dartResults) {
   };
 }
 
+/** Sums two { miss, single, double, triple } dart count objects. */
+export function addDartCounts(base, delta) {
+  return {
+    miss: (base?.miss || 0) + (delta?.miss || 0),
+    single: (base?.single || 0) + (delta?.single || 0),
+    double: (base?.double || 0) + (delta?.double || 0),
+    triple: (base?.triple || 0) + (delta?.triple || 0),
+  };
+}
+
+/** Sums two per-target { [target]: { d, h } } accuracy maps. */
+export function addTargetStats(base, delta) {
+  const out = {};
+  const addFrom = (src) => {
+    if (!src || typeof src !== 'object') return;
+    Object.entries(src).forEach(([target, entry]) => {
+      const d = Number(entry?.d ?? entry?.darts) || 0;
+      const h = Number(entry?.h ?? entry?.hits) || 0;
+      if (d <= 0) return;
+      if (!out[target]) out[target] = { d: 0, h: 0 };
+      out[target].d += d;
+      out[target].h += h;
+    });
+  };
+  addFrom(base);
+  addFrom(delta);
+  return out;
+}
+
+/**
+ * Replays a turn's dart results from startTargetIndex to compute outcome counts
+ * (miss/single/double/triple) and per-target darts & hits.
+ */
+export function analyzeTurnDarts(startTargetIndex, dartResults, tieBreaker = 'playoff', gameType = 'folly') {
+  const dartCounts = { miss: 0, single: 0, double: 0, triple: 0 };
+  const targetStats = {};
+  if (!Array.isArray(dartResults) || dartResults.length === 0) {
+    return { dartCounts, targetStats };
+  }
+
+  let targetIndex = startTargetIndex ?? 0;
+  for (const dart of dartResults) {
+    if (dart !== 'miss' && dart !== 'single' && dart !== 'double' && dart !== 'triple') continue;
+    const target = String(getTargetLabel(targetIndex, gameType));
+    if (!targetStats[target]) targetStats[target] = { d: 0, h: 0 };
+    targetStats[target].d += 1;
+    dartCounts[dart] += 1;
+
+    if (dart === 'miss') continue;
+    targetStats[target].h += 1;
+
+    const value = dart === 'single' ? 1 : dart === 'double' ? 2 : 3;
+    if (gameType === 'cricket') {
+      if (targetIndex >= CRICKET_BULL_START) {
+        const count = Math.min(value, 2);
+        targetIndex = targetIndex < CLOSED_INDEX
+          ? Math.min(targetIndex + count, CLOSED_INDEX)
+          : targetIndex + count;
+      } else {
+        const needed = 3 - (targetIndex % 3);
+        targetIndex += Math.min(value, needed);
+      }
+    } else if (targetIndex === BULL_INDEX) {
+      const count = dart === 'double' ? 2 : 1;
+      if (tieBreaker !== 'bulls') targetIndex += count;
+    } else {
+      const cap = targetIndex < BULL_INDEX ? BULL_INDEX : MAX_TARGET_INDEX;
+      targetIndex = Math.min(targetIndex + value, cap);
+    }
+  }
+
+  return { dartCounts, targetStats };
+}
+
+/** Computes dart counts and per-target accuracy for a tie-breaker throw on one target. */
+export function analyzePlayoffDarts(targetLabel, dartResults) {
+  const dartCounts = { miss: 0, single: 0, double: 0, triple: 0 };
+  const targetStats = {};
+  if (!Array.isArray(dartResults) || dartResults.length === 0) {
+    return { dartCounts, targetStats };
+  }
+  const key = targetLabel != null ? String(targetLabel) : null;
+  for (const dart of dartResults) {
+    if (dart !== 'miss' && dart !== 'single' && dart !== 'double' && dart !== 'triple') continue;
+    dartCounts[dart] += 1;
+    if (key) {
+      if (!targetStats[key]) targetStats[key] = { d: 0, h: 0 };
+      targetStats[key].d += 1;
+      if (dart !== 'miss') targetStats[key].h += 1;
+    }
+  }
+  return { dartCounts, targetStats };
+}
+
 /**
  * Advance to next player, incrementing round when all players have thrown.
  */
@@ -275,6 +371,12 @@ export function mergePlayerState(localP, remoteP) {
     20
   );
 
+  const statsSource = localRound > remoteRound
+    ? localP
+    : remoteRound > localRound
+      ? remoteP
+      : ((remoteP.darts ?? 0) > (localP.darts ?? 0) ? remoteP : localP);
+
   return {
     ...baseP,
     targetIndex,
@@ -287,6 +389,8 @@ export function mergePlayerState(localP, remoteP) {
     darts: Math.max(localP.darts ?? 0, remoteP.darts ?? 0),
     bullsHit: Math.max(localP.bullsHit ?? 0, remoteP.bullsHit ?? 0),
     legsWon: Math.max(localP.legsWon ?? 0, remoteP.legsWon ?? 0),
+    dartCounts: statsSource.dartCounts ?? localP.dartCounts ?? remoteP.dartCounts ?? { miss: 0, single: 0, double: 0, triple: 0 },
+    targetStats: statsSource.targetStats ?? localP.targetStats ?? remoteP.targetStats ?? {},
     roundSnapshot: baseP.roundSnapshot || remoteP.roundSnapshot || localP.roundSnapshot || null,
   };
 }
@@ -348,7 +452,7 @@ function resolveCompletedRound(game) {
   const legsWonMap = { ...game.legsWonMap, [winnerName]: (game.legsWonMap?.[winnerName] || 0) + 1 };
   const updatedPlayers = players.map(p => ({ ...p, legsWon: legsWonMap[p.name] || 0 }));
 
-  const { marksMap, dartsMap, perfectsMap, roundsMap } = getFinalStats(game, updatedPlayers);
+  const { marksMap, dartsMap, perfectsMap, roundsMap, dartCountsMap, targetStatsMap } = getFinalStats(game, updatedPlayers);
 
   return {
     ...game,
@@ -356,7 +460,7 @@ function resolveCompletedRound(game) {
     players: updatedPlayers,
     view: 'winner',
     finalWinners: [winnerIdx],
-    finalStats: { rounds: round, marksMap, dartsMap, perfectsMap, roundsMap, legsWonMap },
+    finalStats: { rounds: round, marksMap, dartsMap, perfectsMap, roundsMap, dartCountsMap, targetStatsMap, legsWonMap },
     legsWonMap,
     legsBeforeResult: game.legsWonMap ?? {},
   };
@@ -398,13 +502,15 @@ export function getPlayoffStats(game) {
     s.marks += Number(entry?.marks) || 0;
     s.darts += Number(entry?.darts) || 0;
     s.rounds += 1;
+    if (entry?.dartCounts) s.dartCounts = addDartCounts(s.dartCounts, entry.dartCounts);
+    if (entry?.targetStats) s.targetStats = addTargetStats(s.targetStats, entry.targetStats);
   });
   return stats;
 }
 
 /**
- * Each player's marks, darts, perfects and rounds for the final results, counting the
- * tie-breaker as extra rounds for the players in it.
+ * Each player's marks, darts, perfects, rounds, and per-dart/per-target breakdowns
+ * for the final results, counting the tie-breaker as extra rounds for the players in it.
  */
 export function getFinalStats(game, players = game?.players ?? []) {
   const playoff = getPlayoffStats(game);
@@ -413,15 +519,25 @@ export function getFinalStats(game, players = game?.players ?? []) {
   const dartsMap = {};
   const perfectsMap = {};
   const roundsMap = {};
+  const dartCountsMap = {};
+  const targetStatsMap = {};
   players.forEach((p, idx) => {
-    const extra = playoff[idx] ?? { marks: 0, darts: 0, rounds: 0 };
+    const extra = playoff[idx] ?? { marks: 0, darts: 0, rounds: 0, dartCounts: null, targetStats: null };
     const baseRounds = p.finished ? (p.finishedRound ?? game?.round ?? 1) : (p.roundCompleted || game?.round || 1);
     marksMap[p.name] = getPlayerMarks(p, gameType) + extra.marks;
     dartsMap[p.name] = (p.darts ?? 0) + extra.darts;
     perfectsMap[p.name] = p.perfectCount ?? 0;
     roundsMap[p.name] = baseRounds + extra.rounds;
+    const combinedCounts = addDartCounts(p.dartCounts, extra.dartCounts);
+    if ((combinedCounts.miss + combinedCounts.single + combinedCounts.double + combinedCounts.triple) > 0) {
+      dartCountsMap[p.name] = combinedCounts;
+    }
+    const combinedTargets = addTargetStats(p.targetStats, extra.targetStats);
+    if (Object.keys(combinedTargets).length > 0) {
+      targetStatsMap[p.name] = combinedTargets;
+    }
   });
-  return { marksMap, dartsMap, perfectsMap, roundsMap };
+  return { marksMap, dartsMap, perfectsMap, roundsMap, dartCountsMap, targetStatsMap };
 }
 
 export function resultRecordId(game) {

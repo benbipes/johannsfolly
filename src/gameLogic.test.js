@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BULL_INDEX, CLOSED_INDEX, MAX_TARGET_INDEX, canBackOutLastTurn, createGame, gameTypeOf, getFinalStats,
-  getPastBullNumber, getPlayerMarks, getPlayoffStats, getRoundLeaders, getStandingsLabel, getTargetLabel,
-  mergeGameState, playoffLogKey, processDarts, resultRecordId, startingPlayoff, voidedRecordIds,
+  BULL_INDEX, CLOSED_INDEX, MAX_TARGET_INDEX, addDartCounts, addTargetStats, analyzePlayoffDarts, analyzeTurnDarts,
+  canBackOutLastTurn, createGame, gameTypeOf, getFinalStats, getPastBullNumber, getPlayerMarks, getPlayoffStats,
+  getRoundLeaders, getStandingsLabel, getTargetLabel, mergeGameState, playoffLogKey, processDarts,
+  resultRecordId, startingPlayoff, voidedRecordIds,
 } from './gameLogic.js';
 
 function startRound(names, round = 5) {
@@ -664,5 +665,63 @@ describe('Cricket', () => {
 
   it("leaves Johann's Folly playoffs for the players to choose", () => {
     expect(startingPlayoff(createGame(['A']))).toEqual({ playoffStyle: null, playoffNumber: null });
+  });
+});
+
+describe('per-dart and per-target tracking', () => {
+  it("tracks miss/single/double/triple and target accuracy in Johann's Folly", () => {
+    const { dartCounts, targetStats } = analyzeTurnDarts(0, ['miss', 'single', 'double'], 'playoff', 'folly');
+
+    expect(dartCounts).toEqual({ miss: 1, single: 1, double: 1, triple: 0 });
+    expect(targetStats).toEqual({
+      '20': { d: 2, h: 1 },
+      '19': { d: 1, h: 1 },
+    });
+  });
+
+  it('tracks targets in Cricket without carrying extra marks over', () => {
+    // Starts at 20 (idx 0): double leaves 1 mark on 20, triple closes 20, miss aims at 19
+    const { dartCounts, targetStats } = analyzeTurnDarts(0, ['double', 'triple', 'miss'], 'playoff', 'cricket');
+
+    expect(dartCounts).toEqual({ miss: 1, single: 0, double: 1, triple: 1 });
+    expect(targetStats).toEqual({
+      '20': { d: 2, h: 2 },
+      '19': { d: 1, h: 0 },
+    });
+  });
+
+  it('tracks playoff throws on a single target', () => {
+    const { dartCounts, targetStats } = analyzePlayoffDarts('Bull', ['single', 'miss', 'double']);
+
+    expect(dartCounts).toEqual({ miss: 1, single: 1, double: 1, triple: 0 });
+    expect(targetStats).toEqual({ Bull: { d: 3, h: 2 } });
+  });
+
+  it('preserves per-dart and per-target stats when turns arrive in either order', () => {
+    const base = createGame(['A', 'B']);
+    const turnA = analyzeTurnDarts(0, ['miss', 'miss', 'single']);
+    const turnB = analyzeTurnDarts(0, ['triple', 'double', 'miss']);
+
+    const phoneA = {
+      ...base,
+      players: [
+        { ...base.players[0], targetIndex: 1, marks: 1, darts: 3, roundCompleted: 1, dartCounts: addDartCounts(null, turnA.dartCounts), targetStats: addTargetStats(null, turnA.targetStats) },
+        base.players[1],
+      ],
+    };
+    const phoneB = {
+      ...base,
+      players: [
+        base.players[0],
+        { ...base.players[1], targetIndex: 5, marks: 5, darts: 3, roundCompleted: 1, dartCounts: addDartCounts(null, turnB.dartCounts), targetStats: addTargetStats(null, turnB.targetStats) },
+      ],
+    };
+
+    for (const merged of [mergeGameState(phoneA, phoneB), mergeGameState(phoneB, phoneA)]) {
+      expect(merged.players[0].dartCounts).toEqual({ miss: 2, single: 1, double: 0, triple: 0 });
+      expect(merged.players[0].targetStats).toEqual({ '20': { d: 3, h: 1 } });
+      expect(merged.players[1].dartCounts).toEqual({ miss: 1, single: 0, double: 1, triple: 1 });
+      expect(merged.players[1].targetStats).toEqual({ '20': { d: 1, h: 1 }, '17': { d: 1, h: 1 }, '15': { d: 1, h: 0 } });
+    }
   });
 });

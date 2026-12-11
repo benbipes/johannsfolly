@@ -48,12 +48,14 @@ export default function PlayoffScreen({
 
   // Local turn state for the active throwing player on this device
   const [darts, setDarts] = useState([]);
+  const [turnDarts, setTurnDarts] = useState([]);
   const [accumulatedScore, setAccumulatedScore] = useState(0);
   const [extraSets, setExtraSets] = useState(0);
 
   // Reset local throw state when target or playoff round changes
   useEffect(() => {
     setDarts([]);
+    setTurnDarts([]);
     setAccumulatedScore(0);
     setExtraSets(0);
   }, [playoffRound, playoffNumber, selectedIdx]);
@@ -93,18 +95,21 @@ export default function PlayoffScreen({
       }, 0);
 
       const isPerfectSet = hitsInSet.length === 3; // all 3 hit!
+      const allPlayoffDarts = [...turnDarts, ...newDarts];
 
       if (isPerfectSet) {
         playSound('perfect');
         setAccumulatedScore(prev => prev + marksInSet);
+        setTurnDarts(allPlayoffDarts);
         setExtraSets(s => s + 1);
         setDarts([]);
       } else {
         const finalScore = accumulatedScore + marksInSet;
         setAccumulatedScore(finalScore);
         setDarts([]);
+        setTurnDarts([]);
         if (typeof onPlayoffSubmit === 'function') {
-          onPlayoffSubmit(selectedIdx, finalScore, (extraSets + 1) * 3);
+          onPlayoffSubmit(selectedIdx, finalScore, allPlayoffDarts.length, allPlayoffDarts);
         }
       }
     }
