@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CLOSED_INDEX, gameTypeOf, getPastBullNumber, getPlayerMarks, getStandingsLabel, isBullTarget } from '../gameLogic.js';
+import { CLOSED_INDEX, canBackOutScore, gameTypeOf, getPastBullNumber, getPlayerMarks, getStandingsLabel, isBullTarget } from '../gameLogic.js';
 
 export default function Scoreboard({ game, roomCode, onClose, onBackOutScore }) {
   const [copiedCode, setCopiedCode] = useState(false);
@@ -89,7 +89,7 @@ export default function Scoreboard({ game, roomCode, onClose, onBackOutScore }) 
                 <span style={{ fontSize: '0.75rem', color: 'var(--muted)', fontWeight: 600 }}>
                   {mpr} MPR • {pRounds} {pRounds === 1 ? 'rnd' : 'rnds'}
                 </span>
-                {onBackOutScore && (player.roundCompleted ?? 0) >= game.round && !player.finished && (
+                {onBackOutScore && (player.roundCompleted ?? 0) >= game.round && !player.finished && canBackOutScore(player) && (
                   <button
                     type="button"
                     className="backout-score-btn"

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   BULL_INDEX, CLOSED_INDEX, MAX_TARGET_INDEX, addDartCounts, addTargetStats, analyzePlayoffDarts, analyzeTurnDarts,
-  canBackOutLastTurn, createGame, gameTypeOf, getFinalStats, getPastBullNumber, getPlayerMarks, getPlayoffStats,
+  canBackOutLastTurn, canBackOutScore, createGame, gameTypeOf, getFinalStats, getPastBullNumber, getPlayerMarks, getPlayoffStats,
   getRoundLeaders, getStandingsLabel, getTargetLabel, mergeGameState, playoffLogKey, processDarts,
   resultRecordId, startingPlayoff, voidedRecordIds,
 } from './gameLogic.js';
@@ -723,5 +723,36 @@ describe('per-dart and per-target tracking', () => {
       expect(merged.players[1].dartCounts).toEqual({ miss: 1, single: 0, double: 1, triple: 1 });
       expect(merged.players[1].targetStats).toEqual({ '20': { d: 1, h: 1 }, '17': { d: 1, h: 1 }, '15': { d: 1, h: 0 } });
     }
+  });
+});
+
+describe('two phones scoring the same turn differently', () => {
+  it('keeps the same per-dart stats on both phones', () => {
+    const base = createGame(['A', 'B']);
+    const scored = (darts) => {
+      const turn = analyzeTurnDarts(0, darts);
+      return {
+        ...base,
+        players: [
+          { ...base.players[0], targetIndex: 1, marks: 1, darts: 3, roundCompleted: 1, dartCounts: addDartCounts(null, turn.dartCounts), targetStats: addTargetStats(null, turn.targetStats) },
+          base.players[1],
+        ],
+      };
+    };
+    const phoneA = scored(['single', 'miss', 'miss']);
+    const phoneB = scored(['triple', 'miss', 'miss']);
+
+    const onA = mergeGameState(phoneA, phoneB).players[0];
+    const onB = mergeGameState(phoneB, phoneA).players[0];
+    expect(onA.dartCounts).toEqual(onB.dartCounts);
+    expect(onA.targetStats).toEqual(onB.targetStats);
+  });
+});
+
+describe('canBackOutScore', () => {
+  it('needs a copy of the player from before their last turn', () => {
+    expect(canBackOutScore({ roundSnapshot: { round: 5 } })).toBe(true);
+    expect(canBackOutScore({ roundSnapshot: null })).toBe(false);
+    expect(canBackOutScore(undefined)).toBe(false);
   });
 });

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { CLOSED_INDEX, gameTypeOf, getCricketMarksOn, getMaxTargetIndex, getStandingsLabel, getTargetLabel, getPastBullNumber, isBullTarget, processDarts, getPlayerMarks, canBackOutLastTurn } from '../gameLogic.js';
+import { CLOSED_INDEX, gameTypeOf, getCricketMarksOn, getMaxTargetIndex, getStandingsLabel, getTargetLabel, getPastBullNumber, isBullTarget, processDarts, getPlayerMarks, canBackOutLastTurn, canBackOutScore } from '../gameLogic.js';
 import { playSound, playRandomMissSwear, playBridgeSplash, BRIDGE_SOUND_MS, isSoundEnabled, toggleSound, unlockAudio } from '../audio.js';
 import logoImg from '../assets/logo.png';
 
@@ -275,7 +275,7 @@ export default function ScoringScreen({
               <p style={{ color: 'var(--accent)', fontWeight: 800, fontSize: '1.2rem', marginTop: '0.25rem' }}>
                 {activePlayer.name}
               </p>
-              {onBackOutScore && (
+              {onBackOutScore && canBackOutScore(activePlayer) && (
                 <button
                   type="button"
                   className="btn-secondary btn-backout-large"

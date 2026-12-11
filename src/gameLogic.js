@@ -338,6 +338,11 @@ export function getPlayerMarks(player, gameType = 'folly') {
   return baseMarks;
 }
 
+// Compares two copies of a player's per-dart stats, so every phone picks the same copy.
+function statsKey(p) {
+  return JSON.stringify([p.dartCounts ?? null, p.targetStats ?? null]);
+}
+
 /**
  * Merges two player states for the same player, preserving maximum progress.
  */
@@ -375,7 +380,12 @@ export function mergePlayerState(localP, remoteP) {
     ? localP
     : remoteRound > localRound
       ? remoteP
-      : ((remoteP.darts ?? 0) > (localP.darts ?? 0) ? remoteP : localP);
+      : (remoteP.darts ?? 0) > (localP.darts ?? 0)
+        ? remoteP
+        : (localP.darts ?? 0) > (remoteP.darts ?? 0)
+          ? localP
+          // Two phones scored the same turn differently: pick the same copy on every phone.
+          : (statsKey(remoteP) > statsKey(localP) ? remoteP : localP);
 
   return {
     ...baseP,
@@ -467,12 +477,20 @@ function resolveCompletedRound(game) {
 }
 
 /**
+ * True when there's a copy of the player from before their last turn to go back to.
+ * Without one, backing out can't undo that turn's score or stats.
+ */
+export function canBackOutScore(player) {
+  return Boolean(player?.roundSnapshot);
+}
+
+/**
  * True when a player's last turn ended the round and nobody has thrown in the new round
  * yet. That turn can still be backed out, which is the only way for the last player to
  * throw in a round, or a solo player, to fix a mistake.
  */
 export function canBackOutLastTurn(game, player) {
-  if (!game || !player?.roundSnapshot || player.finished) return false;
+  if (!game || !canBackOutScore(player) || player.finished) return false;
   const round = game.round ?? 1;
   if (player.roundSnapshot.round !== round - 1 || (player.roundCompleted ?? 0) !== round - 1) return false;
   return (game.players || []).every(p => !p.finished && (p.roundCompleted ?? 0) < round);

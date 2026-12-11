@@ -10,7 +10,7 @@ import ScoringScreen from './components/ScoringScreen.jsx';
 import PlayoffScreen from './components/PlayoffScreen.jsx';
 import LeaderboardView from './components/Leaderboard.jsx';
 
-import { BULL_INDEX, addDartCounts, addTargetStats, analyzePlayoffDarts, analyzeTurnDarts, createGame, gameTypeOf, mergeGameState, getCricketClosed, getFinalStats, getPlayerMarks, getPastBullNumber, getRoundLeaders, playoffLogKey, resultRecordId, startingPlayoff, voidedRecordIds } from './gameLogic.js';
+import { BULL_INDEX, addDartCounts, addTargetStats, analyzePlayoffDarts, analyzeTurnDarts, canBackOutScore, createGame, gameTypeOf, mergeGameState, getCricketClosed, getFinalStats, getPlayerMarks, getPastBullNumber, getRoundLeaders, playoffLogKey, resultRecordId, startingPlayoff, voidedRecordIds } from './gameLogic.js';
 import { useGameSync } from './useGameSync.js';
 import { setVersionRoom } from './version.js';
 import { getSavedName, forgetName, refreshLoggedUserPresence } from './auth.js';
@@ -439,36 +439,29 @@ export default function App() {
     setGame(prev => {
       if (!prev || !prev.players || !prev.players[playerIdx]) return prev;
       const targetPlayer = prev.players[playerIdx];
+      // With no copy from before the turn, it can't be undone without counting it twice.
+      if (!canBackOutScore(targetPlayer)) return prev;
       const snapshot = targetPlayer.roundSnapshot;
       const backoutTimestamp = Date.now();
 
-      const restoredPlayer = snapshot
-        ? {
-            ...targetPlayer,
-            targetIndex: snapshot.targetIndex,
-            finished: snapshot.finished,
-            finishedRound: snapshot.finishedRound,
-            roundCompleted: snapshot.roundCompleted,
-            lastIsPerfect: snapshot.lastIsPerfect,
-            perfectInRound: snapshot.perfectInRound,
-            perfectCount: snapshot.perfectCount,
-            marks: snapshot.marks,
-            darts: snapshot.darts,
-            bullsHit: snapshot.bullsHit,
-            legsWon: snapshot.legsWon,
-            dartCounts: snapshot.dartCounts ?? targetPlayer.dartCounts,
-            targetStats: snapshot.targetStats ?? targetPlayer.targetStats,
-            roundSnapshot: null,
-            backoutAt: backoutTimestamp,
-          }
-        : {
-            ...targetPlayer,
-            roundCompleted: Math.max(0, (targetPlayer.roundCompleted || prev.round) - 1),
-            finished: false,
-            finishedRound: null,
-            roundSnapshot: null,
-            backoutAt: backoutTimestamp,
-          };
+      const restoredPlayer = {
+        ...targetPlayer,
+        targetIndex: snapshot.targetIndex,
+        finished: snapshot.finished,
+        finishedRound: snapshot.finishedRound,
+        roundCompleted: snapshot.roundCompleted,
+        lastIsPerfect: snapshot.lastIsPerfect,
+        perfectInRound: snapshot.perfectInRound,
+        perfectCount: snapshot.perfectCount,
+        marks: snapshot.marks,
+        darts: snapshot.darts,
+        bullsHit: snapshot.bullsHit,
+        legsWon: snapshot.legsWon,
+        dartCounts: snapshot.dartCounts ?? targetPlayer.dartCounts,
+        targetStats: snapshot.targetStats ?? targetPlayer.targetStats,
+        roundSnapshot: null,
+        backoutAt: backoutTimestamp,
+      };
 
       // Backing out a finished game voids its recorded result and gives back the leg it awarded.
       const hadResult = prev.finalWinners?.length > 0;
@@ -892,7 +885,7 @@ export default function App() {
         )}
 
         <div className="winner-actions" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginTop: '0.75rem', width: '100%' }}>
-          {finalWinners.length > 0 && (
+          {finalWinners.length > 0 && canBackOutScore(game.players[finalWinners[0]]) && (
             <button
               className="btn-secondary btn-backout-large"
               onClick={() => {
