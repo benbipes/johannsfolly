@@ -230,12 +230,10 @@ export default function ScoringScreen({
 
   return (
     <div className="screen figma-scoring-screen">
-      {/* Top Bar: Brand Logo + Round Badge on Left, Room Code on Right */}
+      {/* Top Bar: Brand Logo, Round Pill, Room Code Pill */}
       <div className="figma-header-bar">
-        <div className="figma-header-left">
-          <img src={logoImg} alt="Johann's Folly" className="figma-header-logo" />
-          <div className="figma-round-pill">Round {game.round}</div>
-        </div>
+        <img src={logoImg} alt="Johann's Folly" className="figma-header-logo" />
+        <div className="figma-round-pill">Round {game.round}</div>
         {roomCode && (
           <button
             className="figma-room-pill"
@@ -345,7 +343,7 @@ export default function ScoringScreen({
                     {dartOptions.map(opt => (
                       <button
                         key={opt.key}
-                        className={`figma-score-btn ${opt.cls}`}
+                        className={`figma-score-btn ${opt.cls}${opt.label.length > 8 ? ' compact-label' : ''}`}
                         onClick={() => handleDart(opt.key)}
                       >
                         {opt.label}
@@ -429,7 +427,7 @@ export default function ScoringScreen({
                     className={`figma-standings-row${isCurrent ? ' active-player' : ''}${p.finished ? ' finished' : ''}`}
                   >
                     <div className="figma-row-left">
-                      <span className="figma-player-name">
+                      <span className="figma-player-name" title={p.name}>
                         {p.finished ? '🏆 ' : ''}{p.name}{isMe ? ' (you)' : ''}
                       </span>
                       {isPerfect && <span className="perfect-badge">✨ PERFECT!</span>}
@@ -437,7 +435,7 @@ export default function ScoringScreen({
 
                     <div className="figma-row-right">
                       {hasScoredThisRound && !p.finished && (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                        <div className="figma-scored-actions">
                           <span className="figma-check-icon">✓</span>
                           {onBackOutScore && (
                             <button

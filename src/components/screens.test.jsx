@@ -3,6 +3,7 @@ import { renderToString } from 'react-dom/server';
 import CodeScreen from './CodeScreen.jsx';
 import NameScreen from './NameScreen.jsx';
 import Lobby from './Lobby.jsx';
+import RoomLobby from './RoomLobby.jsx';
 import ScoringScreen from './ScoringScreen.jsx';
 
 function fakeStorage(initial = {}) {
@@ -84,6 +85,47 @@ describe('Lobby', () => {
   it('shows which release this phone is on', () => {
     const html = renderToString(<Lobby loggedInUser="Slipster" onChangeName={() => {}} />).replaceAll('<!-- -->', '');
 
+    expect(html).toMatch(/Version \d+ · Released [A-Z][a-z]{2} \d{1,2}, \d{4}/);
+  });
+});
+
+describe('RoomLobby', () => {
+  it('renders the compact host screen with inline room code, players list, game picker, and version tag', () => {
+    const html = renderToString(
+      <RoomLobby
+        roomCode="6SGX"
+        isHost={true}
+        myPlayerName="Dover"
+        onStart={() => {}}
+        onLeave={() => {}}
+      />,
+    ).replaceAll('<!-- -->', '');
+
+    expect(html).toContain('6SGX');
+    expect(html).toContain('room-code-inline-btn');
+    expect(html).toContain('room-players-inner');
+    expect(html).toContain('Dover');
+    expect(html).toContain("Johann&#x27;s Folly");
+    expect(html).toContain('Cricket');
+    expect(html).toContain('Wait until all users have entered the room to click start.');
+    expect(html).toContain('Start Game');
+    expect(html).toMatch(/Version \d+ · Released [A-Z][a-z]{2} \d{1,2}, \d{4}/);
+  });
+
+  it('renders the compact joiner waiting screen with room code and player list', () => {
+    const html = renderToString(
+      <RoomLobby
+        roomCode="6SGX"
+        isHost={false}
+        myPlayerName="Butterbuns"
+        onStart={() => {}}
+        onLeave={() => {}}
+      />,
+    ).replaceAll('<!-- -->', '');
+
+    expect(html).toContain('6SGX');
+    expect(html).toContain('Butterbuns');
+    expect(html).toContain('Leave Room');
     expect(html).toMatch(/Version \d+ · Released [A-Z][a-z]{2} \d{1,2}, \d{4}/);
   });
 });

@@ -18,6 +18,24 @@ import VersionTag from './VersionTag.jsx';
 
 const MAX_PLAYERS = 10;
 
+function CopyCodeIcon() {
+  return (
+    <svg
+      className="room-code-copy-icon"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="4" y="4" width="12" height="12" rx="1.5" />
+      <path d="M8 20h10.5a1.5 1.5 0 0 0 1.5-1.5V8" />
+    </svg>
+  );
+}
+
 const GAME_RULES = {
   folly: "Closing Bull doesn't end your turn: keep going back up from 1 while you have darts or perfects. Furthest back up wins the round. Players still tied choose Random Number or Add-Up Bulls.",
   cricket: 'Close 20 down to 15, then Bull, in order: 3 marks each, no points, extra marks wasted. After closing Bull, keep throwing at Bull while you have darts or perfects. Most bulls after closing wins the round. Players still tied throw off at Bull.',
@@ -337,25 +355,37 @@ export default function RoomLobby({ roomCode, isHost, myPlayerName, defaultTieBr
   // ── Joiner waiting screen ─────────────────────────────────────
   if (!isHost) {
     return (
-      <div className="screen">
-        <div className="setup-header">
-          <img src={logoImg} alt="Johann's Folly" className="app-logo" />
+      <div className="screen room-lobby-screen">
+        <div className="room-lobby-header">
+          <img src={logoImg} alt="Johann's Folly" className="room-lobby-logo" />
         </div>
 
-        <div className="card room-code-card">
-          <p className="section-title" style={{ marginBottom: '0.5rem' }}>Room Code</p>
-          <div className="room-code-display">{roomCode}</div>
+        <div className="card room-code-card-compact">
+          <p className="room-card-label">Room Code</p>
+          <button
+            type="button"
+            className="room-code-inline-btn"
+            onClick={handleCopy}
+            title="Copy or share room code"
+          >
+            <span className="room-code-value">{roomCode}</span>
+            {copied ? (
+              <span className="room-code-copied">✓ Copied</span>
+            ) : (
+              <CopyCodeIcon />
+            )}
+          </button>
         </div>
 
-        <div className="card" style={{ textAlign: 'center' }}>
-          <div style={{ fontSize: '2.5rem', marginBottom: '0.5rem' }}>⏳</div>
-          <h2 style={{ marginBottom: '0.5rem' }}>You've joined!</h2>
-          {myPlayerName && (
-            <p style={{ color: 'var(--accent)', fontWeight: 700, fontSize: '1.1rem', marginBottom: '0.5rem' }}>
-              Playing as: {myPlayerName}
-            </p>
-          )}
-          <p style={{ color: 'var(--muted)', fontSize: '0.9rem' }}>
+        <div className="card room-joiner-status">
+          <div className="room-joiner-status-top">
+            <span className="room-joiner-icon">⏳</span>
+            <span className="room-joiner-heading">You've joined!</span>
+            {myPlayerName && (
+              <span className="room-joiner-name">({myPlayerName})</span>
+            )}
+          </div>
+          <p className="room-joiner-sub">
             {waiting
               ? 'Waiting for the host to start the game…'
               : 'Game is starting!'}
@@ -363,24 +393,21 @@ export default function RoomLobby({ roomCode, isHost, myPlayerName, defaultTieBr
         </div>
 
         {allPlayers.length > 0 && (
-          <div className="card">
-            <p className="section-title" style={{ marginBottom: '0.75rem' }}>Players in Room</p>
-            <div className="player-list">
+          <div className="card room-players-card">
+            <p className="room-card-label">Players</p>
+            <div className="room-players-inner">
               {allPlayers.map((name, i) => (
-                <div className="player-row" key={i} style={{ opacity: 0.9 }}>
-                  <span style={{
-                    flex: 1,
-                    padding: '0.4rem 0.5rem',
-                    color: name === myPlayerName ? 'var(--accent)' : 'inherit',
-                    fontWeight: name === myPlayerName ? 700 : 400,
-                  }}>
+                <div className="room-player-item" key={i}>
+                  <span
+                    className={`room-player-name${name === myPlayerName ? ' is-me' : ''}`}
+                  >
                     {name}
                   </span>
                   {i === 0 && (
-                    <span style={{ fontSize: '0.75rem', color: 'var(--muted)', paddingLeft: '0.25rem', whiteSpace: 'nowrap' }}>host</span>
+                    <span className="room-player-tag room-player-tag-host">host</span>
                   )}
                   {name === myPlayerName && i !== 0 && (
-                    <span style={{ fontSize: '0.75rem', color: 'var(--accent)', paddingLeft: '0.25rem', whiteSpace: 'nowrap' }}>you</span>
+                    <span className="room-player-tag room-player-tag-you">you</span>
                   )}
                 </div>
               ))}
@@ -388,23 +415,16 @@ export default function RoomLobby({ roomCode, isHost, myPlayerName, defaultTieBr
           </div>
         )}
 
-        <div className="card" style={{ textAlign: 'center', padding: '0.85rem' }}>
-          <span style={{ fontSize: '0.8rem', color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-            Game
-          </span>
-          <div style={{ fontWeight: 700, fontSize: '1.05rem', color: 'var(--accent)', marginTop: '0.2rem' }}>
-            🎯 {GAME_NAMES[gameType] ?? GAME_NAMES.folly}
-          </div>
-          <div style={{ fontSize: '0.75rem', color: 'var(--muted)', marginTop: '0.15rem' }}>
-            {GAME_SUMMARY[gameType] ?? GAME_SUMMARY.folly}
-          </div>
+        <div className="room-rule-strip" title={GAME_SUMMARY[gameType] ?? GAME_SUMMARY.folly}>
+          <span className="room-rule-title">🎯 Game:</span>
+          <span className="room-rule-value">{GAME_NAMES[gameType] ?? GAME_NAMES.folly}</span>
         </div>
 
-        <div className="spacer" />
-
-        <button className="btn-secondary" style={{ width: '100%' }} onClick={handleLeave}>
-          ← Leave Room
-        </button>
+        <div className="room-lobby-actions">
+          <button className="btn-secondary room-action-btn room-back-btn" onClick={handleLeave}>
+            ← Leave Room
+          </button>
+        </div>
 
         <VersionTag />
       </div>
@@ -413,32 +433,39 @@ export default function RoomLobby({ roomCode, isHost, myPlayerName, defaultTieBr
 
   // ── Host screen ───────────────────────────────────────────────
   return (
-    <div className="screen">
-      <div className="setup-header">
-        <img src={logoImg} alt="Johann's Folly" className="app-logo" />
-        <p>Share the room code so others can join on their own device</p>
+    <div className="screen room-lobby-screen">
+      <div className="room-lobby-header">
+        <img src={logoImg} alt="Johann's Folly" className="room-lobby-logo" />
+        <p className="room-lobby-subtitle">
+          Share the room code so others can join on their own device.
+        </p>
       </div>
 
-      <div className="card room-code-card">
-        <p className="section-title" style={{ marginBottom: '0.5rem' }}>Room Code</p>
-        <div className="room-code-display">{roomCode}</div>
-        <button className="btn-secondary" style={{ width: '100%', marginTop: '0.75rem' }} onClick={handleCopy}>
-          {copied ? '✓ Copied!' : '📋 Share Code'}
+      <div className="card room-code-card-compact">
+        <p className="room-card-label">Room Code</p>
+        <button
+          type="button"
+          className="room-code-inline-btn"
+          onClick={handleCopy}
+          title="Copy or share room code"
+        >
+          <span className="room-code-value">{roomCode}</span>
+          {copied ? (
+            <span className="room-code-copied">✓ Copied</span>
+          ) : (
+            <CopyCodeIcon />
+          )}
         </button>
       </div>
 
-      <div className="card">
-        <p className="section-title" style={{ marginBottom: '0.75rem' }}>
-          Players
-          <span style={{ color: 'var(--muted)', fontWeight: 400, fontSize: '0.8rem', marginLeft: '0.5rem' }}>
-            (others join using the room code)
-          </span>
-        </p>
-        <div className="player-list">
+      <div className="card room-players-card">
+        <p className="room-card-label">Players</p>
+        <div className="room-players-inner">
           {/* Host name — editable */}
-          <div className="player-row" key="host">
+          <div className="room-player-item room-player-host" key="host">
             <input
               type="text"
+              className="room-player-input"
               placeholder="Your name"
               value={names[0] ?? ''}
               onChange={e => updateName(0, e.target.value)}
@@ -446,51 +473,49 @@ export default function RoomLobby({ roomCode, isHost, myPlayerName, defaultTieBr
               autoCapitalize="words"
               autoCorrect="off"
               spellCheck={false}
+              aria-label="Your player name"
             />
+            <span className="room-player-tag room-player-tag-host">host</span>
           </div>
           {/* Joined players — read-only */}
           {names.slice(1).map((name, i) => (
-            <div className="player-row" key={i + 1} style={{ opacity: 0.85 }}>
-              <input
-                type="text"
-                value={name}
-                readOnly
-                style={{ cursor: 'default', color: 'var(--accent)' }}
-              />
-              <span style={{ fontSize: '0.75rem', color: 'var(--muted)', paddingLeft: '0.25rem', whiteSpace: 'nowrap' }}>joined</span>
+            <div className="room-player-item" key={i + 1}>
+              <span className="room-player-name">{name}</span>
+              <span className="room-player-tag">joined</span>
             </div>
           ))}
+          {names.length === 1 && (
+            <p className="room-players-empty-hint">
+              Others join using the room code above…
+            </p>
+          )}
         </div>
       </div>
 
-      <div className="card" style={{ textAlign: 'center', padding: '0.85rem' }}>
-        <div className="game-picker" role="radiogroup" aria-label="Game">
-          {Object.entries(GAME_NAMES).map(([type, name]) => (
-            <button
-              key={type}
-              type="button"
-              role="radio"
-              aria-checked={gameType === type}
-              className={`rule-pill${gameType === type ? ' active' : ''}`}
-              onClick={() => chooseGame(type)}
-            >
-              {name}
-            </button>
-          ))}
-        </div>
-        <p style={{ fontSize: '0.8rem', color: 'var(--muted)', margin: '0.5rem 0 0' }}>
-          {GAME_RULES[gameType]}
-        </p>
+      <div className="game-picker room-game-picker" role="radiogroup" aria-label="Game">
+        {Object.entries(GAME_NAMES).map(([type, name]) => (
+          <button
+            key={type}
+            type="button"
+            role="radio"
+            aria-checked={gameType === type}
+            title={GAME_RULES[type]}
+            className={`room-game-btn${gameType === type ? ' active' : ''}`}
+            onClick={() => chooseGame(type)}
+          >
+            {name}
+          </button>
+        ))}
       </div>
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-        <p style={{ color: 'var(--accent)', fontSize: '1.05rem', fontWeight: 700, textAlign: 'center', margin: '0.25rem 0' }}>
+      <div className="room-lobby-actions">
+        <p className="room-start-hint">
           Wait until all users have entered the room to click start.
         </p>
-        <button className="btn-primary" disabled={!canStart} onClick={handleStart}>
+        <button className="btn-primary room-action-btn" disabled={!canStart} onClick={handleStart}>
           Start Game
         </button>
-        <button className="btn-secondary" style={{ width: '100%' }} onClick={onLeave}>
+        <button className="btn-secondary room-action-btn room-back-btn" onClick={onLeave}>
           ← Back
         </button>
       </div>
