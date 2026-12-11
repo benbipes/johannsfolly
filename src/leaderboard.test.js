@@ -621,3 +621,40 @@ describe('getKnownPlayerNames', () => {
     expect(getKnownPlayerNames()).toEqual(['Alex', 'Dover', 'Sam']);
   });
 });
+
+describe('player counts for older results', () => {
+  it('counts the players in each game from the online history', () => {
+    const data = historyFromOnline({
+      records: {
+        [safeKey('g1~Ben')]: { name: 'Ben', gameId: 'g1', date: '2026-01-01', won: true, rounds: 8, totalMarks: 21 },
+        [safeKey('g1~Sam')]: { name: 'Sam', gameId: 'g1', date: '2026-01-01', won: false, rounds: 8, totalMarks: 10 },
+        [safeKey('g2~Ben')]: { name: 'Ben', gameId: 'g2', date: '2026-01-02', won: true, rounds: 7, totalMarks: 21 },
+      },
+    });
+
+    expect(data.players.Ben.games.map(g => g.playerCount)).toEqual([2, undefined]);
+    expect(data.players.Sam.games[0].playerCount).toBe(2);
+  });
+
+  it("keeps an old win after the phone trims the opponent's copy of that game", () => {
+    const old = { gameId: 'g0', date: '2025-01-01', rounds: 8 };
+    const samLater = Array.from({ length: 999 }, (_, i) => ({
+      gameId: `s${i}`, date: `2026-01-01T00:${String(i).padStart(4, '0')}`, won: true, rounds: 8, totalMarks: 21, playerCount: 2,
+    }));
+    localStorage.setItem(HISTORY_KEY, JSON.stringify({ players: {
+      Ben: { games: [{ ...old, won: true, totalMarks: 21 }] },
+      Sam: { games: [{ ...old, won: false, totalMarks: 12 }, ...samLater] },
+    }, recordedIds: {} }));
+
+    // Sam's newest game pushes him past the limit, so this phone drops his copy of g0.
+    mergeLeaderboardData(historyFromOnline({ records: {
+      [safeKey('g0~Ben')]: { name: 'Ben', ...old, won: true, totalMarks: 21 },
+      [safeKey('g0~Sam')]: { name: 'Sam', ...old, won: false, totalMarks: 12 },
+      [safeKey('new~Sam')]: { name: 'Sam', gameId: 'new', date: '2026-12-01', won: true, rounds: 8, totalMarks: 21, playerCount: 2 },
+    } }));
+
+    const stored = JSON.parse(localStorage.getItem(HISTORY_KEY));
+    expect(stored.players.Sam.games.some(g => g.gameId === 'g0')).toBe(false);
+    expect(getLeaderboard().find(e => e.name === 'Ben')).toMatchObject({ games: 1, wins: 1 });
+  });
+});

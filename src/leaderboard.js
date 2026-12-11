@@ -138,9 +138,13 @@ export function mergeLeaderboardData(remoteData) {
       if (g && g.won && g.totalMarks === 20) {
         g.totalMarks = 21;
       }
-      const exists = localPlayer.games.some(lg => (lg.gameId && lg.gameId === g.gameId) || (lg.date === g.date && lg.rounds === g.rounds));
-      if (!exists) {
+      const existing = localPlayer.games.find(lg => (lg.gameId && lg.gameId === g.gameId) || (lg.date === g.date && lg.rounds === g.rounds));
+      if (!existing) {
         localPlayer.games.push(g);
+        changed = true;
+      } else if (typeof existing.playerCount !== 'number' && typeof g.playerCount === 'number') {
+        // Older results didn't note how many played; take it from the online history.
+        existing.playerCount = g.playerCount;
         changed = true;
       }
     });
@@ -397,6 +401,18 @@ export function historyFromOnline(online) {
   });
   const voidedIds = {};
   Object.keys(online?.voided ?? {}).forEach(key => { voidedIds[decodeKey(key)] = true; });
+
+  // Results from before the player count was saved: the online history keeps every player's
+  // result, so count them here. Phones trim their own history, so they can't count them later.
+  // A game with only one result found stays unknown, in case the others never got online.
+  const { participantsByMatch } = indexMatches(players, voidedIds);
+  Object.values(players).forEach(stats => {
+    stats.games.forEach(game => {
+      if (typeof game.playerCount === 'number') return;
+      const count = participantsByMatch.get(matchKeyFor(game))?.size ?? 0;
+      if (count >= 2) game.playerCount = count;
+    });
+  });
   return { players, recordedIds, voidedIds };
 }
 
