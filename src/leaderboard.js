@@ -571,9 +571,13 @@ function collectPlayerGroups(data, gameType = null) {
         return;
       }
       if (games.length > existing.games.length) existing.name = displayName;
-      existing.games = [...existing.games, ...games]
-        .sort((a, b) => (a.date ?? '').localeCompare(b.date ?? ''));
+      existing.games = [...existing.games, ...games];
     });
+
+  // Synced and imported games are added to the end, so put each player's games in date order.
+  playersByKey.forEach(group => {
+    group.games.sort((a, b) => (a.date ?? '').localeCompare(b.date ?? ''));
+  });
 
   return { playersByKey, participantsByMatch, entriesByMatch };
 }
@@ -657,7 +661,9 @@ export function getPlayerDetails(playerName, gameType = null) {
   const avgMPR = totalRounds > 0 ? totalMarks / totalRounds : 0;
   const avgRounds = games.length > 0 ? totalRounds / games.length : 0;
   const avgPerfects = games.length > 0 ? totalPerfects / games.length : 0;
-  const marksPerDart = totalDarts > 0 ? totalMarks / totalDarts : null;
+  // Older results have no dart count, so leave their marks out of marks per dart.
+  const marksWithDarts = games.reduce((s, g) => s + ((g.totalDarts || 0) > 0 ? (g.totalMarks || 0) : 0), 0);
+  const marksPerDart = totalDarts > 0 ? marksWithDarts / totalDarts : null;
   const perfectRatePerRound = totalRounds > 0 ? (totalPerfects / totalRounds) * 100 : 0;
 
   const winningRounds = winningGames.map(g => g.rounds).filter(r => r > 0);
@@ -831,6 +837,25 @@ export function getPlayerDetails(playerName, gameType = null) {
     gameHistory,
     lastGame: games.length > 0 ? games[games.length - 1] : null,
   };
+}
+
+/**
+ * Every player stored on this phone, in alphabetical order, including players who have
+ * only played solo. Spellings that differ only by capitalization are listed once.
+ */
+export function getKnownPlayerNames() {
+  const data = loadRaw();
+  const playersMap = data.players || data;
+  const byKey = new Map();
+  Object.entries(playersMap)
+    .filter(([name]) => name && name !== 'players' && name !== 'recordedIds')
+    .forEach(([name, stats]) => {
+      const key = playerKey(name);
+      const count = stats?.games?.length ?? 0;
+      const existing = byKey.get(key);
+      if (!existing || count > existing.count) byKey.set(key, { name: preferredName(name), count });
+    });
+  return [...byKey.values()].map(entry => entry.name).sort((a, b) => a.localeCompare(b));
 }
 
 /** Returns the leaderboard's spelling of a name, ignoring capitalization, or null if it's new. */

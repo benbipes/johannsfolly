@@ -1,19 +1,15 @@
 import { useEffect, useState } from 'react';
 import { savePlayerName } from '../auth.js';
-import { getLeaderboard } from '../leaderboard.js';
+import { getKnownPlayerNames } from '../leaderboard.js';
 import logoImg from '../assets/logo.png';
-
-function getKnownNames() {
-  return getLeaderboard().map(entry => entry.name).sort((a, b) => a.localeCompare(b));
-}
 
 export default function NameScreen({ onDone }) {
   const [name, setName] = useState('');
   const [error, setError] = useState('');
-  const [knownNames, setKnownNames] = useState(getKnownNames);
+  const [knownNames, setKnownNames] = useState(getKnownPlayerNames);
 
   useEffect(() => {
-    const id = setInterval(() => setKnownNames(getKnownNames()), 2000);
+    const id = setInterval(() => setKnownNames(getKnownPlayerNames()), 2000);
     return () => clearInterval(id);
   }, []);
 

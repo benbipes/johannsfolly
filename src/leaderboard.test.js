@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  clearCacheKeepHistory, findKnownName, getLeaderboard, getPlayerDetails, historyFromOnline, historyRecordKey,
+  clearCacheKeepHistory, findKnownName, getKnownPlayerNames, getLeaderboard, getPlayerDetails, historyFromOnline, historyRecordKey,
   historyToUpload, importHistoryFile, mergeLeaderboardData, recordGame, saveHistoryBackup, voidRecord,
 } from './leaderboard.js';
 import { safeKey } from './networkSync.js';
@@ -564,5 +564,60 @@ describe('robust leaderboard and player details stats', () => {
     expect(details.gameHistory).toHaveLength(2);
     expect(details.gameHistory[0].gameId).toBe('m2');
     expect(details.gameHistory[0].winnerNames).toEqual(['Slipster']);
+  });
+});
+
+describe('player details from out-of-order history', () => {
+  it('puts games in date order even when synced games were added at the end', () => {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify({ players: {
+      // C was played last but stored first, as when older games arrive by sync.
+      Dover: { games: [
+        { gameId: 'c', date: '2026-03-03', won: true, rounds: 8, totalMarks: 21 },
+        { gameId: 'a', date: '2026-03-01', won: false, rounds: 8, totalMarks: 15 },
+        { gameId: 'b', date: '2026-03-02', won: false, rounds: 8, totalMarks: 16 },
+      ] },
+      Slipster: { games: [
+        { gameId: 'a', date: '2026-03-01', won: true, rounds: 8, totalMarks: 21 },
+        { gameId: 'b', date: '2026-03-02', won: true, rounds: 8, totalMarks: 21 },
+        { gameId: 'c', date: '2026-03-03', won: false, rounds: 8, totalMarks: 18 },
+      ] },
+    }, recordedIds: {} }));
+
+    const details = getPlayerDetails('Dover');
+    expect(details.currentStreak).toEqual({ type: 'W', count: 1 });
+    expect(details.recentForm).toEqual(['L', 'L', 'W']);
+    expect(details.lastGame.gameId).toBe('c');
+    expect(getLeaderboard().find(e => e.name === 'Dover').lastGame.gameId).toBe('c');
+  });
+
+  it('leaves games with no dart count out of marks per dart', () => {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify({ players: {
+      Dover: { games: [
+        { gameId: 'old', date: '2026-01-01', won: true, rounds: 8, totalMarks: 21 },
+        { gameId: 'new', date: '2026-01-02', won: false, rounds: 10, totalMarks: 20, totalDarts: 40 },
+      ] },
+      Slipster: { games: [
+        { gameId: 'old', date: '2026-01-01', won: false, rounds: 8, totalMarks: 10 },
+        { gameId: 'new', date: '2026-01-02', won: true, rounds: 10, totalMarks: 21, totalDarts: 30 },
+      ] },
+    }, recordedIds: {} }));
+
+    const details = getPlayerDetails('Dover');
+    expect(details.totalDarts).toBe(40);
+    expect(details.marksPerDart).toBeCloseTo(0.5);
+  });
+});
+
+describe('getKnownPlayerNames', () => {
+  it('lists players who have only played solo, once per spelling', () => {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify({ players: {
+      Dover: { games: [{ gameId: 'solo', date: '2026-01-01', won: true, rounds: 7, totalMarks: 21 }] },
+      Alex: { games: [{ gameId: 'g1', date: '2026-01-01', won: true, rounds: 10, totalMarks: 21 }] },
+      alex: { games: [] },
+      Sam: { games: [{ gameId: 'g1', date: '2026-01-01', won: false, rounds: 10, totalMarks: 12 }] },
+    }, recordedIds: {} }));
+
+    expect(getLeaderboard().map(e => e.name)).not.toContain('Dover');
+    expect(getKnownPlayerNames()).toEqual(['Alex', 'Dover', 'Sam']);
   });
 });

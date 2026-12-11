@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
-import { getLeaderboard, getPlayerDetails, importHistoryFile, onHistoryChange, saveHistoryBackup } from '../leaderboard.js';
+import { getKnownPlayerNames, getLeaderboard, getPlayerDetails, importHistoryFile, onHistoryChange, saveHistoryBackup } from '../leaderboard.js';
 import { GAME_NAMES } from '../gameLogic.js';
 import PlayerStats from './PlayerStats.jsx';
 
@@ -60,7 +60,7 @@ export default function Leaderboard({ onClose, initialGame = 'folly' }) {
 
   const hasHistory = useMemo(() => {
     void revision;
-    return getLeaderboard().length > 0;
+    return getKnownPlayerNames().length > 0;
   }, [revision]);
 
   const playerDetails = useMemo(() => {
