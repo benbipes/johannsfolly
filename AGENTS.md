@@ -2,6 +2,11 @@
 
 A multiplayer darts scoring game for phones, built with React, Vite and Capacitor (iOS). The web version runs on GitHub Pages.
 
+## Rules for every AI tool
+
+- This file holds the rules for any AI tool working in this repo. Keep rules here, not in a tool-specific file. Tool-specific files, such as `CLAUDE.md`, should only point here.
+- If `AGENTS.local.md` exists in this folder, read it and follow it too. It holds rules for this machine and is never committed.
+
 ## Commands
 
 - `npm ci`: install dependencies. Needs Node 22.12 or newer.
