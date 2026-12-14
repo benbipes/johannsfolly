@@ -383,9 +383,14 @@ export default function RoomLobby({ roomCode, isHost, myPlayerName, defaultTieBr
     localStorage.removeItem(`room-players-list:${roomCode}`);
     localStorage.removeItem(`room-settings:${roomCode}`);
     const hasRemoteJoiners = names.slice(1).filter(Boolean).length > 0;
+    const trimmedExtras = localExtras.map(n => n.trim()).filter(Boolean);
+    const hostLocalPlayers = trimmedExtras.length > 0
+      ? getCombinedPlayers([names[0]], trimmedExtras)
+      : null;
     onStart(filled, false, tieBreaker, gameType, {
       hammerMode,
       sharedDevice: !hasRemoteJoiners,
+      hostLocalPlayers,
     });
   }
 

@@ -21,6 +21,7 @@ import logoImg from '../assets/logo.png';
 export default function CountUpScreen({
   game,
   myPlayerName,
+  localPlayerIndices,
   roomCode,
   onSubmitTurn,
   onBackOutTurn,
@@ -38,24 +39,27 @@ export default function CountUpScreen({
     [playerNames, game.roundEntries],
   );
 
-  // Determine which player is being scored on this device:
-  // On a shared device (solo or local pass-and-play), follow established player order strictly.
-  // On a multi-device room where this device belongs to one player, default to that player.
+  // Determine which players this device controls (supports solo, all-local, single-phone online, and hybrid host+local)
   const boundIdx = !game.sharedDevice && myPlayerName
     ? playerNames.findIndex(n => n.trim().toLowerCase() === myPlayerName.trim().toLowerCase())
     : -1;
-  const isBoundToUser = boundIdx >= 0 && game.players.length > 1;
+  const controllableIndices = Array.isArray(localPlayerIndices) && localPlayerIndices.length > 0
+    ? localPlayerIndices
+    : (boundIdx >= 0 && game.players.length > 1 ? [boundIdx] : playerNames.map((_, i) => i));
+  const preferredIdx = controllableIndices.find(idx => !baseDerived.players[idx]?.scoredCurrentRound)
+    ?? controllableIndices[0]
+    ?? baseDerived.nextPlayerIndex;
 
-  const [selectedIdx, setSelectedIdx] = useState(() => (isBoundToUser ? boundIdx : baseDerived.nextPlayerIndex));
+  const [selectedIdx, setSelectedIdx] = useState(() => preferredIdx);
 
   useEffect(() => {
-    if (isBoundToUser) {
-      setSelectedIdx(boundIdx);
-    } else {
-      setSelectedIdx(baseDerived.nextPlayerIndex);
-    }
+    setSelectedIdx(prev => {
+      if (controllableIndices.length === 1) return controllableIndices[0];
+      const prevUnscored = controllableIndices.includes(prev) && !baseDerived.players[prev]?.scoredCurrentRound;
+      return prevUnscored ? prev : preferredIdx;
+    });
     setDarts([]);
-  }, [isBoundToUser, boundIdx, baseDerived.currentRound, baseDerived.nextPlayerIndex]);
+  }, [baseDerived.currentRound, preferredIdx, controllableIndices.length]);
 
   const activeTurn = darts.length > 0
     ? { round: baseDerived.currentRound, playerIndex: selectedIdx, darts }
@@ -191,10 +195,12 @@ export default function CountUpScreen({
         })}
       </div>
 
-      {/* Player switcher for shared-device multiplayer */}
-      {game.players.length > 1 && !isBoundToUser && (
+      {/* Player switcher when this device controls multiple local players */}
+      {controllableIndices.length > 1 && (
         <div className="player-tabs">
-          {derived.players.map(p => {
+          {controllableIndices.map(idx => {
+            const p = derived.players[idx];
+            if (!p) return null;
             const isSel = p.playerIndex === selectedIdx;
             return (
               <button

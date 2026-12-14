@@ -8,6 +8,7 @@ export default function ScoringScreen({
   player,
   playerIndex,
   myPlayerName,
+  localPlayerIndices,
   roomCode,
   onTurnComplete,
   onBackOutScore,
@@ -31,19 +32,28 @@ export default function ScoringScreen({
     } catch { /* ignore */ }
   }
 
-  // Determine if this device belongs to a specific user
+  // Determine which players this device controls (single user, all local, or hybrid host+local)
   const boundIdx = myPlayerName
     ? game.players.findIndex(p => p.name?.trim().toLowerCase() === myPlayerName.trim().toLowerCase())
     : -1;
-  const isBoundToUser = boundIdx >= 0;
+  const controllableIndices = Array.isArray(localPlayerIndices) && localPlayerIndices.length > 0
+    ? localPlayerIndices
+    : (boundIdx >= 0 ? [boundIdx] : game.players.map((_, i) => i));
+  const isBoundToSingleUser = controllableIndices.length === 1;
+  const preferredIdx = controllableIndices.find(idx => (game.players[idx]?.roundCompleted ?? 0) < game.round)
+    ?? (controllableIndices.includes(playerIndex) ? playerIndex : controllableIndices[0]);
 
   // Selected player index for scoring on this device
-  const [selectedIdx, setSelectedIdx] = useState(isBoundToUser ? boundIdx : playerIndex);
+  const [selectedIdx, setSelectedIdx] = useState(preferredIdx);
 
-  // Sync selected index if bound user or playerIndex changes
+  // Sync selected index when round or controllable players change (auto-advances to next unsubmitted local player)
   useEffect(() => {
-    setSelectedIdx(isBoundToUser ? boundIdx : playerIndex);
-  }, [isBoundToUser, boundIdx, playerIndex]);
+    setSelectedIdx(prev => {
+      if (isBoundToSingleUser) return controllableIndices[0];
+      const prevUnscored = controllableIndices.includes(prev) && (game.players[prev]?.roundCompleted ?? 0) < game.round;
+      return prevUnscored ? prev : preferredIdx;
+    });
+  }, [isBoundToSingleUser, preferredIdx, game.round]);
 
   const activePlayer = game.players[selectedIdx] || player;
   const isRoundScored = (activePlayer.roundCompleted ?? 0) >= game.round;
@@ -245,10 +255,12 @@ export default function ScoringScreen({
         )}
       </div>
 
-      {/* Player Tabs — for switching players on shared device */}
-      {game.players.length > 1 && !isBoundToUser && (
+      {/* Player Tabs — shown when this device controls multiple local players */}
+      {controllableIndices.length > 1 && (
         <div className="player-tabs">
-          {game.players.map((p, idx) => {
+          {controllableIndices.map((idx) => {
+            const p = game.players[idx];
+            if (!p) return null;
             const isSub = (p.roundCompleted ?? 0) >= game.round;
             const isSel = idx === selectedIdx;
             return (

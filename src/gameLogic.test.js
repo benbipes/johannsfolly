@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   BULL_INDEX, CLOSED_INDEX, MAX_TARGET_INDEX, addDartCounts, addTargetStats, analyzePlayoffDarts, analyzeTurnDarts,
-  canBackOutLastTurn, canBackOutScore, createGame, gameTypeOf, getFinalStats, getPastBullNumber, getPlayerMarks, getPlayoffStats,
+  canBackOutLastTurn, canBackOutScore, createGame, gameTypeOf, getFinalStats, getLocalPlayerIndices, getPastBullNumber, getPlayerMarks, getPlayoffStats,
   getRoundLeaders, getStandingsLabel, getTargetLabel, mergeGameState, playoffLogKey, processDarts,
   resultRecordId, startingPlayoff, voidedRecordIds,
 } from './gameLogic.js';
@@ -802,6 +802,28 @@ describe('new Cricket modes integration in createGame and mergeGameState', () =>
       expect(merged.wildTargets).toEqual([15, 20]);
       expect(merged.players[0].score).toBe(20);
       expect(merged.players[1].score).toBe(-60);
+    }
+  });
+
+  it('supports hybrid local + online rooms via hostLocalPlayers and preserves it across mergeGameState', () => {
+    for (const type of ['folly', 'cricket', 'cutthroat', 'countup', 'hammer']) {
+      const game = createGame(['Ben', 'Alex', 'Guest'], {}, 'playoff', type, {
+        sharedDevice: false,
+        hostLocalPlayers: ['Ben', 'Guest'],
+        wildTargets: [14, 'Bull'],
+      });
+
+      // Host device controls Ben (0) and Guest (2), NOT remote player Alex (1)
+      expect(getLocalPlayerIndices(game, 'Ben', true)).toEqual([0, 2]);
+      // Online player's device controls only Alex (1)
+      expect(getLocalPlayerIndices(game, 'Alex', false)).toEqual([1]);
+
+      // Syncing with remote phone preserves hostLocalPlayers
+      const remoteCopy = { ...game, hostLocalPlayers: null };
+      const merged1 = mergeGameState(game, remoteCopy);
+      const merged2 = mergeGameState(remoteCopy, game);
+      expect(merged1.hostLocalPlayers).toEqual(['Ben', 'Guest']);
+      expect(merged2.hostLocalPlayers).toEqual(['Ben', 'Guest']);
     }
   });
 });

@@ -20,6 +20,7 @@ export default function PlayoffScreen({
   playoffSubmitted = {},
   playoffRound = 1,
   myPlayerName,
+  localPlayerIndices,
   onChoosePlayoffStyle,
   onPlayoffSubmit,
   onPlayoffComplete,
@@ -29,22 +30,25 @@ export default function PlayoffScreen({
   const isBullTarget = activeStyle === 'bulls' || playoffNumber === 'Bull' || playoffNumber === 25;
   const targetDisplay = isBullTarget ? '🎯 Bull' : (playoffNumber ?? '—');
 
-  // Determine if logged-in user is one of the playoff players
-  const boundIdx = myPlayerName
-    ? playoffPlayers.find(pi => game?.players[pi]?.name?.trim().toLowerCase() === myPlayerName.trim().toLowerCase())
-    : undefined;
-  const isParticipant = myPlayerName ? (boundIdx !== undefined) : true;
+  // Determine which playoff players this device controls (supports single-phone online and hybrid host+local)
+  const localPool = Array.isArray(localPlayerIndices) && localPlayerIndices.length > 0
+    ? playoffPlayers.filter(pi => localPlayerIndices.includes(pi))
+    : myPlayerName
+      ? playoffPlayers.filter(pi => game?.players[pi]?.name?.trim().toLowerCase() === myPlayerName.trim().toLowerCase())
+      : playoffPlayers;
+  const isParticipant = localPool.length > 0;
+  const preferredPlayoffIdx = localPool.find(pi => !playoffSubmitted[pi]) ?? localPool[0] ?? (playoffPlayers[0] ?? 0);
 
-  // Selected player index on this device (defaults to bound user, or first playoff player)
-  const [selectedIdx, setSelectedIdx] = useState(boundIdx !== undefined ? boundIdx : (playoffPlayers[0] ?? 0));
+  // Selected player index on this device
+  const [selectedIdx, setSelectedIdx] = useState(preferredPlayoffIdx);
 
   useEffect(() => {
-    if (boundIdx !== undefined) {
-      setSelectedIdx(boundIdx);
-    } else if (!playoffPlayers.includes(selectedIdx) && playoffPlayers.length > 0) {
-      setSelectedIdx(playoffPlayers[0]);
-    }
-  }, [boundIdx, playoffPlayers, selectedIdx]);
+    setSelectedIdx(prev => {
+      if (localPool.length === 1) return localPool[0];
+      const prevPending = localPool.includes(prev) && !playoffSubmitted[prev];
+      return prevPending ? prev : preferredPlayoffIdx;
+    });
+  }, [preferredPlayoffIdx, localPool.length]);
 
   // Local turn state for the active throwing player on this device
   const [darts, setDarts] = useState([]);
@@ -313,10 +317,10 @@ export default function PlayoffScreen({
         </p>
       </div>
 
-      {/* Player Tabs for shared device without distinct logins */}
-      {playoffPlayers.length > 1 && !myPlayerName && (
+      {/* Player Tabs when this device controls multiple local playoff players */}
+      {localPool.length > 1 && (
         <div className="player-tabs">
-          {playoffPlayers.map(pi => {
+          {localPool.map(pi => {
             const p = game?.players[pi];
             const isSub = Boolean(playoffSubmitted[pi]);
             const isSel = pi === selectedIdx;

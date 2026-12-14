@@ -13,7 +13,7 @@ import HammerScreen from './components/HammerScreen.jsx';
 import PlayoffScreen from './components/PlayoffScreen.jsx';
 import LeaderboardView from './components/Leaderboard.jsx';
 
-import { BULL_INDEX, GAME_NAMES, addDartCounts, addTargetStats, analyzePlayoffDarts, analyzeTurnDarts, canBackOutScore, createGame, gameTypeOf, mergeGameState, getCricketClosed, getFinalStats, getPlayerMarks, getPastBullNumber, getRoundLeaders, playoffLogKey, resultRecordId, startingPlayoff, voidedRecordIds } from './gameLogic.js';
+import { BULL_INDEX, GAME_NAMES, addDartCounts, addTargetStats, analyzePlayoffDarts, analyzeTurnDarts, canBackOutScore, createGame, gameTypeOf, mergeGameState, getCricketClosed, getFinalStats, getLocalPlayerIndices, getPlayerMarks, getPastBullNumber, getRoundLeaders, playoffLogKey, resultRecordId, startingPlayoff, voidedRecordIds } from './gameLogic.js';
 import { deriveCutThroatState, editCutThroatTurn, recordCutThroatDart, undoCutThroatDart } from './cutThroatCricket.js';
 import { COUNTUP_MAX_MARKS, COUNTUP_TARGETS, COUNTUP_TOTAL_ROUNDS, backOutCountUpTurn, deriveCountUpState, submitCountUpTurn } from './cricketCountUp.js';
 import { HAMMER_MODES, HAMMER_TOTAL_ROUNDS, backOutHammerTurn, deriveHammerState, submitHammerTurn } from './hammerCricket.js';
@@ -1122,6 +1122,7 @@ export default function App() {
                   handleRoomStart(pNames, true, game.tieBreaker, gameType, {
                     hammerMode: game.hammerMode,
                     sharedDevice: game.sharedDevice,
+                    hostLocalPlayers: game.hostLocalPlayers,
                   });
                 }}
               >
@@ -1254,7 +1255,10 @@ export default function App() {
           </button>
           <button className="btn-secondary" onClick={() => {
             const playerNames = game.players.map(p => p.name);
-            handleRoomStart(playerNames, true, game.tieBreaker, gameTypeOf(game));
+            handleRoomStart(playerNames, true, game.tieBreaker, gameTypeOf(game), {
+              sharedDevice: game.sharedDevice,
+              hostLocalPlayers: game.hostLocalPlayers,
+            });
           }}>
             🎯 Next Game / Rematch
           </button>
@@ -1269,6 +1273,7 @@ export default function App() {
   }
 
   if (view === 'playoff') {
+    const playoffLocalIndices = getLocalPlayerIndices(game, myPlayerName, isHost);
     return (
       <>
         {backoutToastOverlay}
@@ -1281,6 +1286,7 @@ export default function App() {
           playoffSubmitted={playoffSubmitted}
           playoffRound={playoffRound}
           myPlayerName={myPlayerName}
+          localPlayerIndices={playoffLocalIndices}
           onChoosePlayoffStyle={handleChoosePlayoffStyle}
           onPlayoffSubmit={handlePlayoffSubmit}
           onPlayoffComplete={handlePlayoffComplete}
@@ -1307,6 +1313,7 @@ export default function App() {
 
   // scoring view — dispatch by game mode
   const activeGameType = gameTypeOf(game);
+  const localPlayerIndices = getLocalPlayerIndices(game, myPlayerName, isHost);
 
   if (activeGameType === 'cutthroat') {
     return (
@@ -1336,6 +1343,7 @@ export default function App() {
         <CountUpScreen
           game={game}
           myPlayerName={myPlayerName}
+          localPlayerIndices={localPlayerIndices}
           roomCode={roomCode}
           onSubmitTurn={handleCountUpSubmit}
           onBackOutTurn={handleCountUpBackOut}
@@ -1355,6 +1363,7 @@ export default function App() {
         <HammerScreen
           game={game}
           myPlayerName={myPlayerName}
+          localPlayerIndices={localPlayerIndices}
           roomCode={roomCode}
           onSubmitTurn={handleHammerSubmit}
           onBackOutTurn={handleHammerBackOut}
@@ -1367,10 +1376,12 @@ export default function App() {
   }
 
   // Johann's Folly / Standard Cricket scoring view
-  const matchedIdx = !game.sharedDevice && myPlayerName
-    ? game.players.findIndex(p => p.name?.trim().toLowerCase() === myPlayerName.trim().toLowerCase())
-    : -1;
-  const activeIdx = matchedIdx >= 0 ? matchedIdx : (game.currentPlayerIndex ?? 0);
+  const activeIdx = localPlayerIndices.length === 1
+    ? localPlayerIndices[0]
+    : (localPlayerIndices.find(idx => (game.players[idx]?.roundCompleted ?? 0) < game.round)
+        ?? localPlayerIndices[0]
+        ?? game.currentPlayerIndex
+        ?? 0);
   const activePlayer = game.players[activeIdx] || game.players[0];
 
   return (
@@ -1382,7 +1393,8 @@ export default function App() {
         game={game}
         player={activePlayer}
         playerIndex={activeIdx}
-        myPlayerName={game.sharedDevice ? null : myPlayerName}
+        myPlayerName={myPlayerName}
+        localPlayerIndices={localPlayerIndices}
         roomCode={roomCode}
         onTurnComplete={handleTurnComplete}
         onBackOutScore={handleBackOutScore}

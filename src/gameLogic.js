@@ -154,7 +154,32 @@ export function createGame(playerNames, legsWonMap = {}, tieBreaker = 'playoff',
     playoffCurrentIndex: 0,
     gameWinner: null, // player index if sole winner
     legsWonMap: legsWonMap || {},
+    ...(options.sharedDevice ? { sharedDevice: true } : {}),
+    ...(Array.isArray(options.hostLocalPlayers) && options.hostLocalPlayers.length > 1
+      ? { hostLocalPlayers: [...options.hostLocalPlayers] }
+      : {}),
   };
+}
+
+/**
+ * Returns the player indices this device controls in a game.
+ * Supports solo, all-local pass-and-play, standard 1-player-per-phone online rooms,
+ * and hybrid rooms where the host added local players alongside remote online players.
+ */
+export function getLocalPlayerIndices(game, myPlayerName, isHost = false) {
+  const players = game?.players || [];
+  if (players.length === 0) return [];
+  if (game?.sharedDevice) return players.map((_, i) => i);
+  if (isHost && Array.isArray(game?.hostLocalPlayers) && game.hostLocalPlayers.length > 1) {
+    const wanted = new Set(game.hostLocalPlayers.map(n => n?.trim().toLowerCase()).filter(Boolean));
+    const indices = players.flatMap((p, i) => (wanted.has(p.name?.trim().toLowerCase()) ? [i] : []));
+    if (indices.length > 0) return indices;
+  }
+  if (myPlayerName) {
+    const idx = players.findIndex(p => p.name?.trim().toLowerCase() === myPlayerName.trim().toLowerCase());
+    if (idx >= 0) return [idx];
+  }
+  return players.map((_, i) => i);
 }
 
 /**
@@ -779,5 +804,9 @@ export function mergeGameState(localGame, remoteGame) {
     finalStats,
     resultSeq: Math.max(localGame.resultSeq ?? 0, remoteGame.resultSeq ?? 0),
     backout,
+    ...(localGame.sharedDevice || remoteGame.sharedDevice ? { sharedDevice: true } : {}),
+    ...((localGame.hostLocalPlayers || remoteGame.hostLocalPlayers)
+      ? { hostLocalPlayers: localGame.hostLocalPlayers || remoteGame.hostLocalPlayers }
+      : {}),
   });
 }

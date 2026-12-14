@@ -10,9 +10,11 @@ import ScoringScreen from './ScoringScreen.jsx';
 import CutThroatScreen from './CutThroatScreen.jsx';
 import CountUpScreen from './CountUpScreen.jsx';
 import HammerScreen from './HammerScreen.jsx';
+import PlayoffScreen from './PlayoffScreen.jsx';
 import { createCutThroatGame, recordCutThroatDart } from '../cutThroatCricket.js';
 import { createCountUpGame, submitCountUpTurn } from '../cricketCountUp.js';
 import { createHammerGame, submitHammerTurn } from '../hammerCricket.js';
+import { createGame, getLocalPlayerIndices } from '../gameLogic.js';
 import { getPlayerDetails } from '../leaderboard.js';
 
 function fakeStorage(initial = {}) {
@@ -366,5 +368,66 @@ describe('New Cricket mode screens', () => {
     expect(htmlR4).toContain('🎲 WILD');
     expect(htmlR4).toContain('W:14');
     expect(htmlR4).toContain('Wild?'); // Round 8 Wild still hidden!
+  });
+
+  it('hybrid local + online room shows only host local tabs on host phone and locks remote phone to itself', () => {
+    const cuGame = createGame(['Ben', 'Alex', 'Guest'], {}, 'playoff', 'countup', {
+      sharedDevice: false,
+      hostLocalPlayers: ['Ben', 'Guest'],
+    });
+
+    const hostIndices = getLocalPlayerIndices(cuGame, 'Ben', true);
+    const remoteIndices = getLocalPlayerIndices(cuGame, 'Alex', false);
+
+    const hostHtml = renderToString(
+      <CountUpScreen
+        game={cuGame}
+        myPlayerName="Ben"
+        localPlayerIndices={hostIndices}
+        onSubmitTurn={() => {}}
+        onBackOutTurn={() => {}}
+        onQuit={() => {}}
+      />
+    ).replaceAll('<!-- -->', '');
+
+    const remoteHtml = renderToString(
+      <CountUpScreen
+        game={cuGame}
+        myPlayerName="Alex"
+        localPlayerIndices={remoteIndices}
+        onSubmitTurn={() => {}}
+        onBackOutTurn={() => {}}
+        onQuit={() => {}}
+      />
+    ).replaceAll('<!-- -->', '');
+
+    // Host sees player tabs for Ben and Guest (NOT Alex)
+    expect(hostHtml).toContain('player-tabs');
+    const hostTabsBlock = hostHtml.slice(hostHtml.indexOf('player-tabs'), hostHtml.indexOf('scoring-main-body'));
+    expect(hostTabsBlock).toContain('Ben');
+    expect(hostTabsBlock).toContain('Guest');
+    expect(hostTabsBlock).not.toContain('Alex');
+
+    // Remote player Alex sees NO player tabs and scores only for Alex
+    expect(remoteHtml).not.toContain('player-tabs');
+
+    // Playoff screen lets host score when Guest (local player) reaches a playoff with remote Alex
+    const follyGame = createGame(['Ben', 'Alex', 'Guest'], {}, 'playoff', 'folly', {
+      sharedDevice: false,
+      hostLocalPlayers: ['Ben', 'Guest'],
+    });
+    const playoffHostHtml = renderToString(
+      <PlayoffScreen
+        game={follyGame}
+        playoffPlayers={[1, 2]}
+        playoffStyle="bulls"
+        playoffNumber="Bull"
+        myPlayerName="Ben"
+        localPlayerIndices={getLocalPlayerIndices(follyGame, 'Ben', true)}
+      />
+    ).replaceAll('<!-- -->', '');
+
+    expect(playoffHostHtml).toContain('Guest');
+    expect(playoffHostHtml).not.toContain('Observing live tie-breaker');
   });
 });
