@@ -2,3 +2,7 @@ node_modules/
 dist/
 .DS_Store
 *.local
+
+# Rules for this machine only, see AGENTS.md
+AGENTS.local.md
+CLAUDE.local.md
