@@ -4,13 +4,17 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "check-setup": "node scripts/check-setup.mjs",
+    "predev": "npm run check-setup",
     "dev": "vite",
+    "prebuild": "npm run check-setup",
     "build": "vite build",
     "deploy": "bash scripts/deploy-gh-pages.sh",
     "lint": "oxlint",
     "preview": "vite preview",
-    "cap:sync": "vite build && cap sync ios",
+    "cap:sync": "npm run build && cap sync ios",
     "cap:open": "cap open ios",
+    "pretest": "npm run check-setup",
     "test": "vitest run"
   },
   "dependencies": {

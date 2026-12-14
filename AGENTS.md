@@ -5,7 +5,8 @@ A multiplayer darts scoring game for phones, built with React, Vite and Capacito
 ## Rules for every AI tool
 
 - This file holds the rules for any AI tool working in this repo. Keep rules here, not in a tool-specific file. Tool-specific files, such as `CLAUDE.md`, should only point here.
-- If `AGENTS.local.md` exists in this folder, read it and follow it too. It holds rules for this machine and is never committed.
+- `AGENTS.local.md` in this folder holds more rules that aren't published. Read it and follow it too. It is never committed.
+- If `AGENTS.local.md` is missing, stop before doing any work and tell the user this machine isn't set up: they need to get the file from Alex. `npm run dev`, `npm test` and `npm run build` also stop until it's there.
 
 ## Commands
 
