@@ -89,8 +89,29 @@ describe('Lobby', () => {
   it('asks which game to play solo only once Play Solo is tapped', () => {
     const html = renderToString(<Lobby loggedInUser="Slipster" onChangeName={() => {}} />);
 
+    expect(html).toContain('Create a Room');
     expect(html).toContain('Play Solo');
+    expect(html).toContain('role="tablist"');
+    expect(html).toContain('aria-selected="true"');
     expect(html).not.toContain('Cricket');
+  });
+
+  it('shows PLAY SOLO heading and disabled Cut-Throat Cricket with accessible reason when Play Solo mode is active', () => {
+    const soloHtml = renderToString(<Lobby loggedInUser="Slipster" initialMode="solo" onChangeName={() => {}} />).replaceAll('<!-- -->', '');
+
+    // Card heading says Play Solo (not Create a Room)
+    expect(soloHtml).toContain('<p class="section-title" style="margin-bottom:0.65rem">Play Solo</p>');
+    expect(soloHtml).not.toContain('<p class="section-title" style="margin-bottom:0.65rem">Create a Room</p>');
+    // Cut-Throat Cricket is visible, disabled, and explains why via aria-describedby
+    expect(soloHtml).toContain('Cut-Throat Cricket');
+    expect(soloHtml).toContain('aria-disabled="true"');
+    expect(soloHtml).toContain('aria-describedby="solo-disabled-reason-cutthroat"');
+    expect(soloHtml).toContain('id="solo-disabled-reason-cutthroat"');
+    expect(soloHtml).toContain('Needs 2–6 players — create a room to play.');
+    // Other solo games are present and enabled
+    expect(soloHtml).toContain("Johann&#x27;s Folly");
+    expect(soloHtml).toContain('Cricket Count Up');
+    expect(soloHtml).toContain('Hammer Cricket');
   });
 
   it('shows which release this phone is on', () => {
@@ -275,10 +296,14 @@ describe('Leaderboard and PlayerStats', () => {
 });
 
 describe('New Cricket mode screens', () => {
-  it('CutThroatScreen renders marks grid, dump callout, leading indicator, and current player without relying on color alone', () => {
-    let game = createCutThroatGame(['Alice', 'Bob', 'Carol']);
+  it('CutThroatScreen renders marks grid with distinct 0/1/2/closed states, accessible cell labels, points-are-bad line, dump callout, and leading indicator', () => {
+    let game = createCutThroatGame(['Bob', 'Alice', 'Carol']);
+    game = recordCutThroatDart(game, { target: 18, mult: 1 }); // Bob has 1 mark on 18
+    game = recordCutThroatDart(game, { target: null, mult: 0 });
+    game = recordCutThroatDart(game, { target: null, mult: 0 });
     game = recordCutThroatDart(game, { target: 20, mult: 3 }); // Alice closes 20
-    game = recordCutThroatDart(game, { target: 20, mult: 3 }); // dumps +60 on Bob and Carol
+    game = recordCutThroatDart(game, { target: 20, mult: 3 }); // Alice dumps +60 on Bob and Carol
+    game = recordCutThroatDart(game, { target: 19, mult: 2 }); // Alice has 2 marks on 19
 
     const html = renderToString(
       <CutThroatScreen
@@ -293,14 +318,24 @@ describe('New Cricket mode screens', () => {
     ).replaceAll('<!-- -->', '');
 
     expect(html).toContain('Cut-Throat');
+    expect(html).toContain('Points are BAD');
+    expect(html).toContain('lowest score wins.');
     expect(html).toContain('dumped');
     expect(html).toContain('+60 pts');
     expect(html).toContain('Bob, Carol');
     expect(html).toContain('★ LOW');
     expect(html).toContain('▶ THROWING');
-    expect(html).toContain('1 dart left');
-    expect(html).toContain('⊗'); // closed mark symbol
-    expect(html).toContain('—'); // open 0 mark symbol
+    // Distinct accessible cell labels for 0, 1, 2 marks, and closed
+    expect(html).toContain('aria-label="Alice, 20: closed"');
+    expect(html).toContain('aria-label="Alice, 19: 2 marks"');
+    expect(html).toContain('aria-label="Bob, 18: 1 mark"');
+    expect(html).toContain('aria-label="Bob, 20: 0 marks"');
+    // Distinct CSS/SVG treatments for 2-mark vs closed disc
+    expect(html).toContain('ct-mark-badge is-open');
+    expect(html).toContain('ct-mark-badge is-one');
+    expect(html).toContain('ct-mark-badge is-two');
+    expect(html).toContain('ct-mark-badge is-closed');
+    expect(html).toContain('ct-mark-svg-closed');
   });
 
   it('CountUpScreen renders current round/target, per-round marks, running total, and hides Triple on Bull round', () => {

@@ -2651,33 +2651,64 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 1.85rem;
-  height: 1.7rem;
-  border-radius: 6px;
-  font-size: 1.05rem;
-  font-weight: 900;
+  width: 1.85rem;
+  height: 1.85rem;
+  border-radius: 50%;
+  vertical-align: middle;
+}
+
+.ct-mark-svg {
+  width: 1.35rem;
+  height: 1.35rem;
+  display: block;
+}
+
+.ct-mark-svg-closed {
+  width: 1.65rem;
+  height: 1.65rem;
 }
 
 .ct-mark-badge.is-open {
-  color: var(--muted);
+  background: transparent;
+  border: none;
 }
 
-.ct-mark-badge.is-partial {
+.ct-mark-badge.is-one,
+.ct-mark-badge.is-two {
   color: #38bdf8;
-  background: rgba(56, 189, 248, 0.14);
-  border: 1px solid rgba(56, 189, 248, 0.4);
+  background: transparent;
+  border: none;
 }
 
 .ct-mark-badge.is-closed {
-  color: #0f172a;
-  background: var(--accent);
-  border: 1px solid var(--accent);
+  color: var(--accent);
+  background: transparent;
+  border: none;
 }
 
 .ct-mark-badge.is-dead {
   color: var(--muted);
+  background: transparent;
+  border: none;
+}
+
+.ct-points-rule {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 0.35rem 0.6rem;
+  margin-bottom: 0.45rem;
+  border-radius: 8px;
   background: var(--surface2);
-  border: 1px dashed var(--border);
+  border: 1px solid var(--border);
+  font-size: 0.8rem;
+  color: var(--text);
+  text-align: center;
+}
+
+.ct-points-rule strong {
+  color: var(--accent);
 }
 
 .mode-turn-card {
@@ -3061,4 +3092,74 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
   border-radius: 5px;
   padding: 0.08rem 0.32rem;
   color: var(--muted);
+}
+
+/* ── Lobby Create Room / Play Solo Mode Switcher ── */
+.lobby-mode-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.4rem;
+  margin-bottom: 0.7rem;
+  padding: 0.25rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.lobby-mode-tab {
+  padding: 0.5rem 0.45rem;
+  font-size: 0.92rem;
+  font-weight: 800;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  border: 2px solid transparent;
+  text-align: center;
+}
+
+.lobby-mode-tab.is-active {
+  background: var(--surface2);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.solo-game-disabled {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 0.2rem;
+  padding: 0.65rem 0.75rem !important;
+  border: 1px dashed var(--border) !important;
+  opacity: 0.72 !important;
+  cursor: not-allowed;
+}
+
+.solo-disabled-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 0.5rem;
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: var(--muted);
+}
+
+.solo-disabled-badge {
+  font-size: 0.68rem;
+  font-weight: 800;
+  padding: 0.1rem 0.4rem;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.solo-disabled-reason {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
+  line-height: 1.3;
 }

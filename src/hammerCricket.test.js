@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  HAMMER_ROUND4_WILD_POOL,
+  HAMMER_ROUND8_WILD_POOL,
   HAMMER_TOTAL_ROUNDS,
   HAMMER_WILD_POOL,
   backOutHammerTurn,
   createHammerGame,
   deriveHammerState,
+  drawHammerTieBreakWildTarget,
   drawHammerWildTargets,
   getHammerMultipliers,
   getHammerRoundTarget,
@@ -18,11 +21,72 @@ const d = (target, mult = 1) => ({ target, mult });
 const miss = { target: null, mult: 0 };
 
 describe('Hammer Cricket scoring engine', () => {
-  it('draws Wild targets uniformly from 12..20 and Bull, independently (allowing repeats)', () => {
+  it('excludes neighboring fixed targets for Wild draws (R4 != 17,18; R8 != 15), covers the rest of the pool, and allows R4 === R8', () => {
     expect(HAMMER_WILD_POOL).toEqual([12, 13, 14, 15, 16, 17, 18, 19, 20, 'Bull']);
-    // Deterministic rng returning same index -> repeats allowed
+    expect(HAMMER_ROUND4_WILD_POOL).toEqual([12, 13, 14, 15, 16, 19, 20, 'Bull']);
+    expect(HAMMER_ROUND8_WILD_POOL).toEqual([12, 13, 14, 16, 17, 18, 19, 20, 'Bull']);
+
+    // Deterministic extreme rolls confirm repeats between R4 and R8 are still allowed
     expect(drawHammerWildTargets(() => 0.99)).toEqual(['Bull', 'Bull']);
     expect(drawHammerWildTargets(() => 0)).toEqual([12, 12]);
+
+    // Seeded LCG RNG across 2,000 generated games
+    let seed = 123456789;
+    const seededRng = () => {
+      seed = (1664525 * seed + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+
+    const seenR4 = new Set();
+    const seenR8 = new Set();
+    let matchingPairCount = 0;
+
+    for (let i = 0; i < 2000; i++) {
+      const [w4, w8] = drawHammerWildTargets(seededRng);
+      expect(w4).not.toBe(17);
+      expect(w4).not.toBe(18);
+      expect(w8).not.toBe(15);
+      seenR4.add(w4);
+      seenR8.add(w8);
+      if (w4 === w8) matchingPairCount += 1;
+    }
+
+    expect([...seenR4].sort()).toEqual([...HAMMER_ROUND4_WILD_POOL].sort());
+    expect([...seenR8].sort()).toEqual([...HAMMER_ROUND8_WILD_POOL].sort());
+    expect(matchingPairCount).toBeGreaterThan(0);
+  });
+
+  it('draws tie-break Wild targets that never match round 8 target across the full pool', () => {
+    let seed = 987654321;
+    const seededRng = () => {
+      seed = (1664525 * seed + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+
+    for (const r8Target of HAMMER_WILD_POOL) {
+      const seen = new Set();
+      for (let i = 0; i < 250; i++) {
+        const tb = drawHammerTieBreakWildTarget(r8Target, seededRng);
+        expect(tb).not.toBe(r8Target);
+        expect(HAMMER_WILD_POOL).toContain(tb);
+        seen.add(tb);
+      }
+      expect(seen.size).toBe(HAMMER_WILD_POOL.length - 1);
+    }
+  });
+
+  it('preserves already-saved Wild targets on resume, undo, and sync even if they were from before the neighbor exclusion', () => {
+    // Saved legacy game with 17 in round 4 and 15 in round 8 must never be altered
+    const saved = createHammerGame(['Alice', 'Bob'], {}, { wildTargets: [17, 15] });
+    let updated = submitHammerTurn(saved, 0, 1, [d(20, 1), miss, miss]);
+    updated = backOutHammerTurn(updated, 0, 1, 5000);
+    const resumed = JSON.parse(JSON.stringify(updated));
+    const merged = mergeHammerGame(resumed, updated);
+
+    expect(resumed.wildTargets).toEqual([17, 15]);
+    expect(merged.wildTargets).toEqual([17, 15]);
+    expect(getHammerRoundTarget(4, merged.wildTargets)).toBe(17);
+    expect(getHammerRoundTarget(8, merged.wildTargets)).toBe(15);
   });
 
   it('reveals Wild targets only when their round begins', () => {

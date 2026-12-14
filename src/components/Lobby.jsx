@@ -14,6 +14,7 @@ export default function Lobby({
   userName,
   onChangeName,
   onShowLeaderboard,
+  initialMode = 'room',
 }) {
   const currentUser = loggedInUser || userName;
 
@@ -48,10 +49,15 @@ export default function Lobby({
   }, [currentUser]);
 
   const [joinError, setJoinError] = useState('');
-  // Play Solo skips the room, where the game is normally picked, so it asks here.
-  const [pickingSolo, setPickingSolo] = useState(false);
+  // Mode switcher for the main play card: 'room' (Create a Room) vs 'solo' (Play Solo).
+  const [playMode, setPlayMode] = useState(initialMode === 'solo' ? 'solo' : 'room');
   const [soloHammerMode, setSoloHammerMode] = useState('open');
   const [pickingHammerSolo, setPickingHammerSolo] = useState(false);
+
+  function selectPlayMode(nextMode) {
+    setPlayMode(nextMode);
+    if (nextMode !== 'solo') setPickingHammerSolo(false);
+  }
 
   function handleCreate() {
     onCreateRoom();
@@ -118,31 +124,90 @@ export default function Lobby({
         </div>
 
         <div className="card">
-          <p className="section-title" style={{ marginBottom: '0.75rem' }}>Create a Room</p>
+          <p className="section-title" style={{ marginBottom: '0.65rem' }}>
+            {playMode === 'solo' ? 'Play Solo' : 'Create a Room'}
+          </p>
           {error && <p style={{ color: 'var(--danger)', fontSize: '0.85rem', marginBottom: '0.5rem' }}>{error}</p>}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-            <button className="btn-primary" onClick={handleCreate}>
-              🎯 Create Room
+
+          <div className="lobby-mode-tabs" role="tablist" aria-label="Play mode">
+            <button
+              type="button"
+              role="tab"
+              id="lobby-tab-room"
+              aria-selected={playMode === 'room'}
+              aria-controls="lobby-panel-play"
+              className={`lobby-mode-tab${playMode === 'room' ? ' is-active' : ''}`}
+              onClick={() => selectPlayMode('room')}
+            >
+              <span aria-hidden="true">{playMode === 'room' ? '● ' : '○ '}</span>
+              Create Room
             </button>
-            {pickingSolo ? (
+            <button
+              type="button"
+              role="tab"
+              id="lobby-tab-solo"
+              aria-selected={playMode === 'solo'}
+              aria-controls="lobby-panel-play"
+              className={`lobby-mode-tab${playMode === 'solo' ? ' is-active' : ''}`}
+              onClick={() => selectPlayMode('solo')}
+            >
+              <span aria-hidden="true">{playMode === 'solo' ? '● ' : '○ '}</span>
+              Play Solo
+            </button>
+          </div>
+
+          <div
+            id="lobby-panel-play"
+            role="tabpanel"
+            aria-labelledby={playMode === 'solo' ? 'lobby-tab-solo' : 'lobby-tab-room'}
+            style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}
+          >
+            {playMode === 'room' ? (
+              <button className="btn-primary" onClick={handleCreate}>
+                🎯 Create Room
+              </button>
+            ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                <div className="game-picker" role="group" aria-label="Play Solo">
-                  {SOLO_GAME_TYPES.map((type) => (
-                    <button
-                      key={type}
-                      type="button"
-                      className={`btn-secondary${type === 'hammer' && pickingHammerSolo ? ' active-choice' : ''}`}
-                      onClick={() => {
-                        if (type === 'hammer') {
-                          setPickingHammerSolo(true);
-                        } else {
-                          onSolo(type);
-                        }
-                      }}
-                    >
-                      {GAME_NAMES[type]}
-                    </button>
-                  ))}
+                <div className="game-picker" role="group" aria-label="Solo games">
+                  {Object.entries(GAME_NAMES).map(([type, name]) => {
+                    if (!SOLO_GAME_TYPES.includes(type)) {
+                      const reasonId = `solo-disabled-reason-${type}`;
+                      return (
+                        <button
+                          key={type}
+                          type="button"
+                          disabled
+                          aria-disabled="true"
+                          aria-describedby={reasonId}
+                          className="btn-secondary solo-game-disabled"
+                        >
+                          <span className="solo-disabled-title">
+                            <span>{name}</span>
+                            <span className="solo-disabled-badge">2–6 players</span>
+                          </span>
+                          <span id={reasonId} className="solo-disabled-reason">
+                            Needs 2–6 players — create a room to play.
+                          </span>
+                        </button>
+                      );
+                    }
+                    return (
+                      <button
+                        key={type}
+                        type="button"
+                        className={`btn-secondary${type === 'hammer' && pickingHammerSolo ? ' active-choice' : ''}`}
+                        onClick={() => {
+                          if (type === 'hammer') {
+                            setPickingHammerSolo(true);
+                          } else {
+                            onSolo(type);
+                          }
+                        }}
+                      >
+                        {name}
+                      </button>
+                    );
+                  })}
                 </div>
                 {pickingHammerSolo && (
                   <div className="hammer-mode-box">
@@ -179,10 +244,6 @@ export default function Lobby({
                   </div>
                 )}
               </div>
-            ) : (
-              <button className="btn-secondary" style={{ width: '100%' }} onClick={() => setPickingSolo(true)}>
-                🎮 Play Solo
-              </button>
             )}
           </div>
         </div>

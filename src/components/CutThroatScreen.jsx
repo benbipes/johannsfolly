@@ -13,19 +13,59 @@ import {
 } from '../audio.js';
 import logoImg from '../assets/logo.png';
 
-const MARK_SYMBOLS = ['—', '/', '✕', '⊗'];
-const MARK_LABELS = ['0 marks, open', '1 mark, open', '2 marks, open', 'closed'];
+const PAD_MARK_SYMBOLS = ['', '/', '✕', '⊗'];
+const MARK_STATE_WORDS = ['0 marks', '1 mark', '2 marks', 'closed'];
 
-function MarkCell({ count, isDead }) {
+function MarkCell({ count, isDead, playerName, target }) {
   const clamped = Math.max(0, Math.min(3, count || 0));
-  const stateClass = isDead ? 'is-dead' : clamped === 3 ? 'is-closed' : clamped > 0 ? 'is-partial' : 'is-open';
+  const targetLabel = target === 'Bull' ? 'Bull' : String(target);
+  const stateWords = isDead ? 'closed (dead)' : MARK_STATE_WORDS[clamped];
+  const accessibleLabel = `${playerName}, ${targetLabel}: ${stateWords}`;
+  const stateClass = isDead
+    ? 'is-dead'
+    : clamped === 3
+      ? 'is-closed'
+      : clamped === 2
+        ? 'is-two'
+        : clamped === 1
+          ? 'is-one'
+          : 'is-open';
+
   return (
     <span
+      role="img"
       className={`ct-mark-badge ${stateClass}`}
-      aria-label={isDead ? 'dead target' : MARK_LABELS[clamped]}
-      title={isDead ? 'Dead (all closed)' : MARK_LABELS[clamped]}
+      aria-label={accessibleLabel}
+      title={accessibleLabel}
     >
-      {MARK_SYMBOLS[clamped]}
+      {clamped === 0 && null}
+      {clamped === 1 && (
+        <svg viewBox="0 0 24 24" className="ct-mark-svg" aria-hidden="true">
+          <line x1="6" y1="18" x2="18" y2="6" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+        </svg>
+      )}
+      {clamped === 2 && (
+        <svg viewBox="0 0 24 24" className="ct-mark-svg" aria-hidden="true">
+          <line x1="6" y1="18" x2="18" y2="6" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" />
+          <line x1="6" y1="6" x2="18" y2="18" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" />
+        </svg>
+      )}
+      {clamped === 3 && (
+        <svg viewBox="0 0 28 28" className="ct-mark-svg ct-mark-svg-closed" aria-hidden="true">
+          <circle
+            cx="14"
+            cy="14"
+            r="12"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeDasharray={isDead ? '3 2.5' : undefined}
+          />
+          <circle cx="14" cy="14" r="9.2" fill="currentColor" />
+          <line x1="10" y1="18" x2="18" y2="10" stroke="var(--bg)" strokeWidth="2.8" strokeLinecap="round" />
+          <line x1="10" y1="10" x2="18" y2="18" stroke="var(--bg)" strokeWidth="2.8" strokeLinecap="round" />
+        </svg>
+      )}
     </span>
   );
 }
@@ -154,6 +194,10 @@ export default function CutThroatScreen({
 
       {/* Marks Grid: Players × Targets */}
       <div className="card ct-grid-card">
+        <div className="ct-points-rule" role="note">
+          <span aria-hidden="true">⚠️</span>
+          <span><strong>Points are BAD</strong> — lowest score wins.</span>
+        </div>
         <div className="ct-grid-scroll">
           <table className="ct-marks-table" aria-label="Cut-Throat Cricket marks grid">
             <thead>
@@ -213,7 +257,12 @@ export default function CutThroatScreen({
                           key={p.playerIndex}
                           className={`ct-mark-cell${isCurrent ? ' is-current' : ''}`}
                         >
-                          <MarkCell count={p.marks[target]} isDead={isDead} />
+                          <MarkCell
+                            count={p.marks[target]}
+                            isDead={isDead}
+                            playerName={p.name}
+                            target={target}
+                          />
                         </td>
                       );
                     })}
@@ -277,7 +326,7 @@ export default function CutThroatScreen({
                   ) : playerClosed ? (
                     <span className="ct-pad-status is-scoring">SCORE</span>
                   ) : (
-                    <span className="ct-pad-status">{MARK_SYMBOLS[playerMarks]}</span>
+                    <span className="ct-pad-status">{PAD_MARK_SYMBOLS[playerMarks]}</span>
                   )}
                 </div>
                 {isBull ? (

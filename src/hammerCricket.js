@@ -13,13 +13,33 @@ export const HAMMER_MODES = { open: 'Open', masters: 'Masters' };
 export const MIN_HAMMER_PLAYERS = 1;
 export const MAX_HAMMER_PLAYERS = 6;
 
-/** Draws two independent uniform random Wild targets from HAMMER_WILD_POOL (may repeat). */
+export const HAMMER_ROUND4_WILD_POOL = HAMMER_WILD_POOL.filter(t => t !== 18 && t !== 17);
+export const HAMMER_ROUND8_WILD_POOL = HAMMER_WILD_POOL.filter(t => t !== 15);
+
+/** Draws a single Wild target uniformly from HAMMER_WILD_POOL excluding any forbidden targets. */
+export function drawHammerWildTarget(excludedTargets = [], rng = Math.random) {
+  const excluded = new Set(excludedTargets);
+  const pool = HAMMER_WILD_POOL.filter(t => !excluded.has(t));
+  const idx = Math.min(pool.length - 1, Math.floor(rng() * pool.length));
+  return pool[idx];
+}
+
+/**
+ * Draws the two Wild targets for a newly created Hammer Cricket game:
+ * - Round 4 excludes 18 (round 3) and 17 (round 5).
+ * - Round 8 excludes 15 (round 7).
+ * The two Wild targets are drawn independently and may match each other.
+ */
 export function drawHammerWildTargets(rng = Math.random) {
-  const pick = () => {
-    const idx = Math.min(HAMMER_WILD_POOL.length - 1, Math.floor(rng() * HAMMER_WILD_POOL.length));
-    return HAMMER_WILD_POOL[idx];
-  };
-  return [pick(), pick()];
+  return [
+    drawHammerWildTarget([18, 17], rng),
+    drawHammerWildTarget([15], rng),
+  ];
+}
+
+/** Draws a tie-break Wild target uniformly from HAMMER_WILD_POOL excluding round 8's target. */
+export function drawHammerTieBreakWildTarget(round8Target, rng = Math.random) {
+  return drawHammerWildTarget(round8Target == null ? [] : [round8Target], rng);
 }
 
 /** True when 1-based round (1..8) is a Wild round (Round 4 or Round 8). */
