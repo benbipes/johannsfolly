@@ -17,6 +17,13 @@ A multiplayer darts scoring game for phones, built with React, Vite and Capacito
 - Put tests next to the code they cover, as `src/<name>.test.js`.
 - This repo is public. Keep details of unfixed security problems out of commits, pull requests, issues and docs.
 
+## Backlog
+
+- The backlog is `BACKLOG.md` in the private `johannsfolly-backlog` repo, cloned next to this one at `../johannsfolly-backlog`. It is the only place for open work.
+- Put code review findings, known bugs and follow-ups there. Don't start a backlog file in this repo or track them in GitHub issues here.
+- When an item is fixed or deployed, tick it off there with the commit.
+- Run `git pull` in that repo before editing it, then commit and push.
+
 ## Deploying
 
 There is no automatic deploy. `npm run deploy` builds the site and force-pushes it to `gh-pages`, replacing the live site.
