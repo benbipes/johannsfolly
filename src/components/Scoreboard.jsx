@@ -1,5 +1,8 @@
 import { useState } from 'react';
-import { CLOSED_INDEX, canBackOutScore, gameTypeOf, getPastBullNumber, getPlayerMarks, getStandingsLabel, isBullTarget } from '../gameLogic.js';
+import { CLOSED_INDEX, GAME_NAMES, canBackOutScore, gameTypeOf, getPastBullNumber, getPlayerMarks, getStandingsLabel, isBullTarget } from '../gameLogic.js';
+import { deriveCutThroatState } from '../cutThroatCricket.js';
+import { COUNTUP_MAX_MARKS, deriveCountUpState } from '../cricketCountUp.js';
+import { HAMMER_MODES, deriveHammerState } from '../hammerCricket.js';
 
 export default function Scoreboard({ game, roomCode, onClose, onBackOutScore }) {
   const [copiedCode, setCopiedCode] = useState(false);
@@ -14,6 +17,79 @@ export default function Scoreboard({ game, roomCode, onClose, onBackOutScore }) 
   }
 
   const gameType = gameTypeOf(game);
+  const playerNames = (game.players || []).map(p => p.name);
+
+  if (gameType === 'cutthroat' || gameType === 'countup' || gameType === 'hammer') {
+    const isCutThroat = gameType === 'cutthroat';
+    const isCountUp = gameType === 'countup';
+    const derived = isCutThroat
+      ? deriveCutThroatState(playerNames, game.turns || [])
+      : isCountUp
+        ? deriveCountUpState(playerNames, game.roundEntries || [])
+        : deriveHammerState(playerNames, game.roundEntries || [], game.wildTargets || [], game.hammerMode || 'open');
+
+    const sortedList = [...derived.players].sort((a, b) => {
+      if (isCutThroat) return a.score - b.score || b.closedCount - a.closedCount;
+      if (isCountUp) return b.totalMarks - a.totalMarks;
+      return b.totalScore - a.totalScore || b.mpr - a.mpr;
+    });
+
+    return (
+      <div className="screen">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+          <h2>{GAME_NAMES[gameType]}</h2>
+          <div className="round-badge">Round {derived.currentRound}</div>
+          {gameType === 'hammer' && (
+            <div className="mode-pill">{HAMMER_MODES[derived.hammerMode]}</div>
+          )}
+          {roomCode && (
+            <button
+              className="figma-room-pill"
+              onClick={handleCopyRoomCode}
+              title="Click to copy room code"
+            >
+              {copiedCode ? '✓ Copied' : `🔑 Room: ${roomCode}`}
+            </button>
+          )}
+          <div className="spacer" />
+          {onClose && (
+            <button className="btn-secondary" style={{ padding: '0.4rem 0.75rem' }} onClick={onClose}>
+              ✕
+            </button>
+          )}
+        </div>
+
+        <div className="scoreboard-grid">
+          {sortedList.map((p, rank) => (
+            <div
+              key={p.playerIndex}
+              className={`score-row${p.isLeading ? ' current-player' : ''}${p.isWinner ? ' finished' : ''}`}
+            >
+              <div className="score-rank">{p.isWinner ? '🏆' : rank + 1}</div>
+              <div style={{ flex: 1 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                  <span className="score-name">{p.name}</span>
+                  {p.isLeading && <span className="mode-lead-badge">★ LEAD</span>}
+                </div>
+                <div style={{ fontSize: '0.82rem', color: 'var(--muted)', marginTop: '0.2rem' }}>
+                  {isCutThroat && `${p.closedCount}/7 closed · ${p.effectiveMarks} mks · ${p.dartsThrown} darts · ${p.mpr.toFixed(2)} MPR`}
+                  {isCountUp && `${p.mpr.toFixed(2)} MPR · F9 ${p.first9MPR.toFixed(2)} · Hit ${Math.round(p.hitPct)}% · ${p.dartsThrown} darts`}
+                  {gameType === 'hammer' && `${p.mpr.toFixed(2)} MPR · Hit ${Math.round(p.hitPct)}% · 🔨 ${p.hammersTaken} · Best ${p.bestRound ?? '—'}`}
+                </div>
+              </div>
+              <div style={{ textAlign: 'right', minWidth: '4.5rem' }}>
+                <span className="score-target">
+                  {isCutThroat && `${p.score} pts`}
+                  {isCountUp && `${p.totalMarks}/${COUNTUP_MAX_MARKS}`}
+                  {gameType === 'hammer' && `${p.totalScore} pts`}
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   // Sort players by progress (furthest first)
   const sorted = game.players

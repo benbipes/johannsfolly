@@ -565,6 +565,39 @@ describe('robust leaderboard and player details stats', () => {
     expect(details.gameHistory[0].gameId).toBe('m2');
     expect(details.gameHistory[0].winnerNames).toEqual(['Slipster']);
   });
+
+  it('tracks cutthroat, countup, and hammer games separately and preserves 20-mark wins in non-folly modes', () => {
+    localStorage.removeItem(HISTORY_KEY);
+    const players = [{ name: 'Alice' }, { name: 'Bob' }];
+
+    recordGame(players, [0], 7, { Alice: 20, Bob: 15 }, { Alice: 21, Bob: 21 }, 'cu1', { Alice: 7, Bob: 7 }, 'countup', {
+      scoresMap: { Alice: 20, Bob: 15 },
+      first9MprMap: { Alice: 4, Bob: 2 },
+    });
+    recordGame(players, [1], 8, { Alice: 10, Bob: 12 }, { Alice: 24, Bob: 24 }, 'hm1', { Alice: 8, Bob: 8 }, 'hammer', {
+      scoresMap: { Alice: -40, Bob: 120 },
+      hammersMap: { Alice: 3, Bob: 1 },
+      bestRoundMap: { Alice: 80, Bob: 180 },
+      hammerMode: 'open',
+    });
+    recordGame(players, [0], 5, { Alice: 22, Bob: 14 }, { Alice: 15, Bob: 15 }, 'ct1', { Alice: 5, Bob: 5 }, 'cutthroat', {
+      scoresMap: { Alice: 0, Bob: 60 },
+    });
+
+    expect(getLeaderboard('folly')).toHaveLength(0);
+    expect(getLeaderboard('countup')).toHaveLength(2);
+    expect(getLeaderboard('hammer')).toHaveLength(2);
+    expect(getLeaderboard('cutthroat')).toHaveLength(2);
+
+    const cuDetails = getPlayerDetails('Alice', 'countup');
+    expect(cuDetails.totalMarks).toBe(20); // NOT rewritten to 21!
+    expect(cuDetails.gameHistory[0].first9MPR).toBe(4);
+    expect(cuDetails.gameCounts).toMatchObject({ folly: 0, cricket: 0, cutthroat: 1, countup: 1, hammer: 1 });
+
+    const hmDetails = getPlayerDetails('Bob', 'hammer');
+    expect(hmDetails.wins).toBe(1);
+    expect(hmDetails.gameHistory[0]).toMatchObject({ score: 120, hammers: 1, bestRound: 180, hammerMode: 'open' });
+  });
 });
 
 describe('player details from out-of-order history', () => {

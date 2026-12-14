@@ -6,7 +6,7 @@ import {
   subscribeHistory,
   subscribeOlderPhonesHistory,
 } from './networkSync.js';
-import { CRICKET_SEQUENCE, TARGET_SEQUENCE, getPlayerMarks } from './gameLogic.js';
+import { CRICKET_SEQUENCE, GAME_NAMES, TARGET_SEQUENCE, getPlayerMarks } from './gameLogic.js';
 
 const STORAGE_KEY = 'jf:leaderboard';
 const CHANNEL_NAME = 'jf:leaderboard';
@@ -40,7 +40,7 @@ function loadRaw() {
       Object.values(data.players).forEach(pStats => {
         if (Array.isArray(pStats?.games)) {
           pStats.games.forEach(g => {
-            if (g && g.won && g.totalMarks === 20) {
+            if (g && g.won && g.totalMarks === 20 && (!g.game || g.game === 'folly')) {
               g.totalMarks = 21;
             }
           });
@@ -135,7 +135,7 @@ export function mergeLeaderboardData(remoteData) {
 
     remoteGames.forEach(g => {
       if (g?.gameId && localData.voidedIds[g.gameId]) return;
-      if (g && g.won && g.totalMarks === 20) {
+      if (g && g.won && g.totalMarks === 20 && (!g.game || g.game === 'folly')) {
         g.totalMarks = 21;
       }
       const existing = localPlayer.games.find(lg => (lg.gameId && lg.gameId === g.gameId) || (lg.date === g.date && lg.rounds === g.rounds));
@@ -282,7 +282,8 @@ function summarizeTargets(games, gameType) {
     return { targetBreakdown: [], hardestNumber: null, bestNumber: null };
   }
 
-  const order = (gameType === 'cricket' ? CRICKET_SEQUENCE : TARGET_SEQUENCE).map(String);
+  const isCricketOrder = gameType === 'cricket' || gameType === 'cutthroat' || gameType === 'countup';
+  const order = (isCricketOrder ? CRICKET_SEQUENCE : TARGET_SEQUENCE).map(String);
   const rankOf = (target) => {
     const idx = order.indexOf(target);
     return idx >= 0 ? idx : order.length + 1;
@@ -369,6 +370,11 @@ function toRecord(name, game) {
   if (game.gameId) record.gameId = game.gameId;
   if (game.game && game.game !== 'folly') record.game = game.game;
   if (typeof game.playerCount === 'number' && game.playerCount >= 2) record.playerCount = game.playerCount;
+  if (typeof game.score === 'number') record.score = game.score;
+  if (typeof game.first9MPR === 'number') record.first9MPR = game.first9MPR;
+  if (typeof game.hammers === 'number') record.hammers = game.hammers;
+  if (typeof game.bestRound === 'number') record.bestRound = game.bestRound;
+  if (game.hammerMode) record.hammerMode = game.hammerMode;
   const dartCounts = normalizeDartCounts(game.dartCounts);
   if (dartCounts) record.dartCounts = dartCounts;
   const targetStats = normalizeTargetStats(game.targetStats);
@@ -539,8 +545,13 @@ export function recordGame(players, winnerIndices, totalRounds, marksPerPlayer, 
     if (dartCounts) game.dartCounts = dartCounts;
     const targetStats = normalizeTargetStats(extraStats?.targetStatsMap?.[name] ?? player.targetStats);
     if (targetStats) game.targetStats = targetStats;
-    // Results with no game noted are Johann's Folly, which is all there was before Cricket.
-    if (gameType === 'cricket') game.game = 'cricket';
+    if (typeof extraStats?.scoresMap?.[name] === 'number') game.score = extraStats.scoresMap[name];
+    if (typeof extraStats?.first9MprMap?.[name] === 'number') game.first9MPR = extraStats.first9MprMap[name];
+    if (typeof extraStats?.hammersMap?.[name] === 'number') game.hammers = extraStats.hammersMap[name];
+    if (typeof extraStats?.bestRoundMap?.[name] === 'number') game.bestRound = extraStats.bestRoundMap[name];
+    if (extraStats?.hammerMode) game.hammerMode = extraStats.hammerMode;
+    // Results with no game noted are Johann's Folly, which is all there was before other modes.
+    if (gameType && gameType !== 'folly') game.game = gameType;
     data.players[name].games.push(game);
 
     if (data.players[name].games.length > MAX_GAMES_PER_PLAYER) {
@@ -562,7 +573,7 @@ export function recordGame(players, winnerIndices, totalRounds, marksPerPlayer, 
 
 /** Which game a recorded result is from. */
 export function gameOfRecord(game) {
-  return game?.game === 'cricket' ? 'cricket' : 'folly';
+  return game?.game && Object.hasOwn(GAME_NAMES, game.game) ? game.game : 'folly';
 }
 
 function collectPlayerGroups(data, gameType = null) {
@@ -655,10 +666,10 @@ export function getPlayerDetails(playerName, gameType = null) {
   const { playersByKey, entriesByMatch } = collectPlayerGroups(data, gameType);
   const allGroups = collectPlayerGroups(data, null).playersByKey;
   const allGamesForPlayer = allGroups.get(targetKey)?.games ?? [];
-  const gameCounts = {
-    folly: allGamesForPlayer.filter(g => gameOfRecord(g) === 'folly').length,
-    cricket: allGamesForPlayer.filter(g => gameOfRecord(g) === 'cricket').length,
-  };
+  const gameCounts = {};
+  Object.keys(GAME_NAMES).forEach(type => {
+    gameCounts[type] = allGamesForPlayer.filter(g => gameOfRecord(g) === type).length;
+  });
 
   const group = playersByKey.get(targetKey);
   const displayName = group?.name ?? allGroups.get(targetKey)?.name ?? preferredName(playerName);
@@ -784,6 +795,11 @@ export function getPlayerDetails(playerName, gameType = null) {
       totalMarks: g.totalMarks || 0,
       totalDarts: g.totalDarts || 0,
       totalPerfects: g.totalPerfects || 0,
+      score: typeof g.score === 'number' ? g.score : null,
+      first9MPR: typeof g.first9MPR === 'number' ? g.first9MPR : null,
+      hammers: typeof g.hammers === 'number' ? g.hammers : null,
+      bestRound: typeof g.bestRound === 'number' ? g.bestRound : null,
+      hammerMode: g.hammerMode || null,
       mpr: g.rounds > 0 ? (g.totalMarks || 0) / g.rounds : 0,
       opponents: matchOpponents,
       winnerNames,

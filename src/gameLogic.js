@@ -1,3 +1,7 @@
+import { createCutThroatGame, mergeCutThroatGame } from './cutThroatCricket.js';
+import { createCountUpGame, mergeCountUpGame } from './cricketCountUp.js';
+import { createHammerGame, mergeHammerGame } from './hammerCricket.js';
+
 // Target sequence: 20 down to 1, then Bull (25)
 export const TARGET_SEQUENCE = [20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 'Bull'];
 export const BULL_INDEX = TARGET_SEQUENCE.length - 1; // 20
@@ -17,11 +21,28 @@ const CRICKET_BULL_START = (CRICKET_SEQUENCE.length - 1) * 3; // 18
 // In both games a player has closed Bull once their targetIndex reaches this.
 export const CLOSED_INDEX = BULL_INDEX + 1; // 21
 
-export const GAME_NAMES = { folly: "Johann's Folly", cricket: 'Cricket' };
+export const GAME_NAMES = {
+  folly: "Johann's Folly",
+  cricket: 'Cricket',
+  cutthroat: 'Cut-Throat Cricket',
+  countup: 'Cricket Count Up',
+  hammer: 'Hammer Cricket',
+};
 
-/** Which game this is. Games from before Cricket was added are Johann's Folly. */
+export const SOLO_GAME_TYPES = ['folly', 'cricket', 'countup', 'hammer'];
+
+export const GAME_PLAYER_LIMITS = {
+  folly: { min: 1, max: 10 },
+  cricket: { min: 1, max: 10 },
+  cutthroat: { min: 2, max: 6 },
+  countup: { min: 1, max: 6 },
+  hammer: { min: 1, max: 6 },
+};
+
+/** Which game this is. Games from before other modes were added are Johann's Folly. */
 export function gameTypeOf(game) {
-  return game?.gameType === 'cricket' ? 'cricket' : 'folly';
+  const t = game?.gameType;
+  return t && Object.hasOwn(GAME_NAMES, t) ? t : 'folly';
 }
 
 /** The number (or 'Bull') a player at this index is aiming at. */
@@ -110,7 +131,10 @@ export function createPlayer(name, legsWon = 0) {
   };
 }
 
-export function createGame(playerNames, legsWonMap = {}, tieBreaker = 'playoff', gameType = 'folly') {
+export function createGame(playerNames, legsWonMap = {}, tieBreaker = 'playoff', gameType = 'folly', options = {}) {
+  if (gameType === 'cutthroat') return createCutThroatGame(playerNames, legsWonMap, options);
+  if (gameType === 'countup') return createCountUpGame(playerNames, legsWonMap, options);
+  if (gameType === 'hammer') return createHammerGame(playerNames, legsWonMap, options);
   return {
     gameId: 'game_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
     createdAt: Date.now(),
@@ -605,6 +629,11 @@ export function mergeGameState(localGame, remoteGame) {
       return remoteGame.gameId > localGame.gameId ? remoteGame : localGame;
     }
   }
+
+  const modeType = gameTypeOf(localGame.gameType ? localGame : remoteGame);
+  if (modeType === 'cutthroat') return mergeCutThroatGame(localGame, remoteGame);
+  if (modeType === 'countup') return mergeCountUpGame(localGame, remoteGame);
+  if (modeType === 'hammer') return mergeHammerGame(localGame, remoteGame);
 
   const localBackoutTime = localGame.backout?.timestamp || 0;
   const remoteBackoutTime = remoteGame.backout?.timestamp || 0;

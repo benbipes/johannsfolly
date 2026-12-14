@@ -756,3 +756,52 @@ describe('canBackOutScore', () => {
     expect(canBackOutScore(undefined)).toBe(false);
   });
 });
+
+describe('new Cricket modes integration in createGame and mergeGameState', () => {
+  it('creates and recognizes cutthroat, countup, and hammer via createGame and gameTypeOf', () => {
+    const ct = createGame(['A', 'B'], {}, 'playoff', 'cutthroat');
+    const cu = createGame(['A'], {}, 'playoff', 'countup');
+    const hm = createGame(['A'], {}, 'playoff', 'hammer', { hammerMode: 'masters', wildTargets: [14, 'Bull'] });
+
+    expect(gameTypeOf(ct)).toBe('cutthroat');
+    expect(gameTypeOf(cu)).toBe('countup');
+    expect(gameTypeOf(hm)).toBe('hammer');
+    expect(hm.hammerMode).toBe('masters');
+    expect(hm.wildTargets).toEqual([14, 'Bull']);
+  });
+
+  it('dispatches mergeGameState for countup and hammer when concurrent turns arrive in either order', () => {
+    const cuBase = createGame(['A', 'B'], {}, 'playoff', 'countup');
+    const cuDevA = {
+      ...cuBase,
+      roundEntries: [{ 1: { darts: [{ target: 20, mult: 3 }, { target: 20, mult: 1 }, { target: null, mult: 0 }], version: 1, updatedAt: 10 } }, {}],
+    };
+    const cuDevB = {
+      ...cuBase,
+      roundEntries: [{}, { 1: { darts: [{ target: 20, mult: 2 }, { target: null, mult: 0 }, { target: null, mult: 0 }], version: 1, updatedAt: 11 } }],
+    };
+
+    for (const merged of [mergeGameState(cuDevA, cuDevB), mergeGameState(cuDevB, cuDevA)]) {
+      expect(merged.round).toBe(2);
+      expect(merged.players[0].score).toBe(4);
+      expect(merged.players[1].score).toBe(2);
+    }
+
+    const hmBase = createGame(['A', 'B'], {}, 'playoff', 'hammer', { wildTargets: [15, 20] });
+    const hmDevA = {
+      ...hmBase,
+      roundEntries: [{ 1: { darts: [{ target: 20, mult: 1 }, { target: null, mult: 0 }, { target: null, mult: 0 }], version: 1, updatedAt: 10 } }, {}],
+    };
+    const hmDevB = {
+      ...hmBase,
+      roundEntries: [{}, { 1: { darts: [{ target: null, mult: 0 }, { target: null, mult: 0 }, { target: null, mult: 0 }], version: 1, updatedAt: 11 } }],
+    };
+
+    for (const merged of [mergeGameState(hmDevA, hmDevB), mergeGameState(hmDevB, hmDevA)]) {
+      expect(merged.round).toBe(2);
+      expect(merged.wildTargets).toEqual([15, 20]);
+      expect(merged.players[0].score).toBe(20);
+      expect(merged.players[1].score).toBe(-60);
+    }
+  });
+});

@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { getOpenRooms } from '../useGameSync.js';
 import { getLoggedUsers } from '../auth.js';
 import { clearCacheKeepHistory } from '../leaderboard.js';
-import { GAME_NAMES } from '../gameLogic.js';
+import { GAME_NAMES, SOLO_GAME_TYPES } from '../gameLogic.js';
 import logoImg from '../assets/logo.png';
 import VersionTag from './VersionTag.jsx';
 
@@ -50,6 +50,8 @@ export default function Lobby({
   const [joinError, setJoinError] = useState('');
   // Play Solo skips the room, where the game is normally picked, so it asks here.
   const [pickingSolo, setPickingSolo] = useState(false);
+  const [soloHammerMode, setSoloHammerMode] = useState('open');
+  const [pickingHammerSolo, setPickingHammerSolo] = useState(false);
 
   function handleCreate() {
     onCreateRoom();
@@ -123,12 +125,59 @@ export default function Lobby({
               🎯 Create Room
             </button>
             {pickingSolo ? (
-              <div className="game-picker" role="group" aria-label="Play Solo">
-                {Object.entries(GAME_NAMES).map(([type, name]) => (
-                  <button key={type} type="button" className="btn-secondary" onClick={() => onSolo(type)}>
-                    {name}
-                  </button>
-                ))}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                <div className="game-picker" role="group" aria-label="Play Solo">
+                  {SOLO_GAME_TYPES.map((type) => (
+                    <button
+                      key={type}
+                      type="button"
+                      className={`btn-secondary${type === 'hammer' && pickingHammerSolo ? ' active-choice' : ''}`}
+                      onClick={() => {
+                        if (type === 'hammer') {
+                          setPickingHammerSolo(true);
+                        } else {
+                          onSolo(type);
+                        }
+                      }}
+                    >
+                      {GAME_NAMES[type]}
+                    </button>
+                  ))}
+                </div>
+                {pickingHammerSolo && (
+                  <div className="hammer-mode-box">
+                    <div className="hammer-mode-row" role="radiogroup" aria-label="Hammer Cricket Mode">
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={soloHammerMode === 'open'}
+                        className={`rule-pill${soloHammerMode === 'open' ? ' active' : ''}`}
+                        onClick={() => setSoloHammerMode('open')}
+                      >
+                        <strong>Open</strong>
+                        <span className="hammer-mode-desc">S / D / T &amp; both Bulls</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={soloHammerMode === 'masters'}
+                        className={`rule-pill${soloHammerMode === 'masters' ? ' active' : ''}`}
+                        onClick={() => setSoloHammerMode('masters')}
+                      >
+                        <strong>Masters</strong>
+                        <span className="hammer-mode-desc">Trebles &amp; Inner Bull only</span>
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      style={{ marginTop: '0.45rem', fontSize: '1rem', padding: '0.65rem' }}
+                      onClick={() => onSolo('hammer', { hammerMode: soloHammerMode })}
+                    >
+                      Start Hammer Cricket ({soloHammerMode === 'masters' ? 'Masters' : 'Open'})
+                    </button>
+                  </div>
+                )}
               </div>
             ) : (
               <button className="btn-secondary" style={{ width: '100%' }} onClick={() => setPickingSolo(true)}>

@@ -393,6 +393,15 @@ export default function PlayerStats({
                     </span>
                     <span className="ps-history-stats">
                       <strong>{fmt(g.mpr, 2)} MPR</strong> · {g.rounds} rds · {g.totalMarks} mks
+                      {g.score != null && g.gameType !== 'countup' && (
+                        <span> · <strong>{g.score} pts</strong></span>
+                      )}
+                      {g.hammers != null && (
+                        <span> · 🔨{g.hammers}</span>
+                      )}
+                      {g.first9MPR != null && (
+                        <span> · F9 {fmt(g.first9MPR, 2)}</span>
+                      )}
                       {g.totalPerfects > 0 && (
                         <span className="ps-history-perf"> · ✨{g.totalPerfects}</span>
                       )}

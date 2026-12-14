@@ -7,10 +7,16 @@ import Lobby from './components/Lobby.jsx';
 import RoomLobby from './components/RoomLobby.jsx';
 import Scoreboard from './components/Scoreboard.jsx';
 import ScoringScreen from './components/ScoringScreen.jsx';
+import CutThroatScreen from './components/CutThroatScreen.jsx';
+import CountUpScreen from './components/CountUpScreen.jsx';
+import HammerScreen from './components/HammerScreen.jsx';
 import PlayoffScreen from './components/PlayoffScreen.jsx';
 import LeaderboardView from './components/Leaderboard.jsx';
 
-import { BULL_INDEX, addDartCounts, addTargetStats, analyzePlayoffDarts, analyzeTurnDarts, canBackOutScore, createGame, gameTypeOf, mergeGameState, getCricketClosed, getFinalStats, getPlayerMarks, getPastBullNumber, getRoundLeaders, playoffLogKey, resultRecordId, startingPlayoff, voidedRecordIds } from './gameLogic.js';
+import { BULL_INDEX, GAME_NAMES, addDartCounts, addTargetStats, analyzePlayoffDarts, analyzeTurnDarts, canBackOutScore, createGame, gameTypeOf, mergeGameState, getCricketClosed, getFinalStats, getPlayerMarks, getPastBullNumber, getRoundLeaders, playoffLogKey, resultRecordId, startingPlayoff, voidedRecordIds } from './gameLogic.js';
+import { deriveCutThroatState, editCutThroatTurn, recordCutThroatDart, undoCutThroatDart } from './cutThroatCricket.js';
+import { COUNTUP_MAX_MARKS, COUNTUP_TARGETS, COUNTUP_TOTAL_ROUNDS, backOutCountUpTurn, deriveCountUpState, submitCountUpTurn } from './cricketCountUp.js';
+import { HAMMER_MODES, HAMMER_TOTAL_ROUNDS, backOutHammerTurn, deriveHammerState, submitHammerTurn } from './hammerCricket.js';
 import { useGameSync } from './useGameSync.js';
 import { setVersionRoom } from './version.js';
 import { getSavedName, forgetName, refreshLoggedUserPresence } from './auth.js';
@@ -29,6 +35,29 @@ function generateRoomCode() {
 
 function choosePlayoffNumber() {
   return Math.floor(Math.random() * 20) + 1;
+}
+
+function recordCompletedGame(g) {
+  if (!g || g.view !== 'winner' || !g.finalWinners?.length) return;
+  recordGame(
+    g.players,
+    g.finalWinners,
+    g.finalStats?.rounds ?? g.round ?? 1,
+    g.finalStats?.marksMap ?? {},
+    g.finalStats?.dartsMap ?? {},
+    resultRecordId(g),
+    g.finalStats?.roundsMap,
+    gameTypeOf(g),
+    {
+      dartCountsMap: g.finalStats?.dartCountsMap,
+      targetStatsMap: g.finalStats?.targetStatsMap,
+      scoresMap: g.finalStats?.scoresMap,
+      first9MprMap: g.finalStats?.first9MprMap,
+      hammersMap: g.finalStats?.hammersMap,
+      bestRoundMap: g.finalStats?.bestRoundMap,
+      hammerMode: g.finalStats?.hammerMode ?? g.hammerMode,
+    },
+  );
 }
 
 export default function App() {
@@ -132,9 +161,9 @@ export default function App() {
         triggerRoundSplash(mergedGame.round);
       }
 
-      // Late Joiner / Rejoiner Logic:
-      // If game is in progress and local user is logged in:
-      if (loggedInUser && (mergedGame.view === 'scoring' || mergedGame.view === 'scoreboard') && Array.isArray(mergedGame.players)) {
+      // Late Joiner / Rejoiner Logic (for Johann's Folly and standard Cricket):
+      const mergedType = gameTypeOf(mergedGame);
+      if ((mergedType === 'folly' || mergedType === 'cricket') && loggedInUser && (mergedGame.view === 'scoring' || mergedGame.view === 'scoreboard') && Array.isArray(mergedGame.players)) {
         const existingIndex = mergedGame.players.findIndex(
           p => p.name?.trim().toLowerCase() === loggedInUser.trim().toLowerCase()
         );
@@ -191,20 +220,7 @@ export default function App() {
         if (mergedGame.legsWonMap) setLegsWonMap(mergedGame.legsWonMap);
 
         if (mergedGame.view === 'winner' && mergedGame.finalWinners?.length > 0) {
-          recordGame(
-            mergedGame.players,
-            mergedGame.finalWinners,
-            mergedGame.finalStats?.rounds ?? mergedGame.round ?? 1,
-            mergedGame.finalStats?.marksMap ?? {},
-            mergedGame.finalStats?.dartsMap ?? {},
-            resultRecordId(mergedGame),
-            mergedGame.finalStats?.roundsMap,
-            gameTypeOf(mergedGame),
-            {
-              dartCountsMap: mergedGame.finalStats?.dartCountsMap,
-              targetStatsMap: mergedGame.finalStats?.targetStatsMap,
-            }
-          );
+          recordCompletedGame(mergedGame);
         }
       }
 
@@ -234,9 +250,12 @@ export default function App() {
     setView('room');
   }
 
-  function handleSolo(gameType = 'folly') {
+  function handleSolo(gameType = 'folly', options = {}) {
     reunlockAllAudio();
-    const newGame = createGame([loggedInUser ?? 'Solo Player'], {}, 'playoff', gameType);
+    const newGame = createGame([loggedInUser ?? 'Solo Player'], {}, 'playoff', gameType, {
+      ...options,
+      sharedDevice: true,
+    });
     setGame(newGame);
     setPlayoffPlayers([]);
     setFinalWinners([]);
@@ -250,11 +269,11 @@ export default function App() {
   }
 
   // --- Room start ---
-  function handleRoomStart(playerNames, keepLegs = false, tieBreaker = 'playoff', gameType = 'folly') {
+  function handleRoomStart(playerNames, keepLegs = false, tieBreaker = 'playoff', gameType = 'folly', options = {}) {
     reunlockAllAudio();
     const currentLegs = keepLegs ? (game?.legsWonMap || legsWonMap) : {};
     const rule = tieBreaker || game?.tieBreaker || 'playoff';
-    const newGame = createGame(playerNames, currentLegs, rule, gameType);
+    const newGame = createGame(playerNames, currentLegs, rule, gameType, options);
     setGame(newGame);
     if (!keepLegs) setLegsWonMap({});
     setPlayoffPlayers([]);
@@ -268,6 +287,141 @@ export default function App() {
     broadcast({ ...newGame, view: 'scoring' });
     setView('scoring');
   }
+
+  // --- Cut-Throat Cricket handlers ---
+  const handleCutThroatDart = useCallback((dart) => {
+    setGame(prev => {
+      if (!prev) return prev;
+      const next = recordCutThroatDart(prev, dart);
+      if (next.view === 'winner') {
+        setLegsWonMap(next.legsWonMap || {});
+        setFinalWinners(next.finalWinners || []);
+        setFinalStats(next.finalStats || null);
+        setView('winner');
+        recordCompletedGame(next);
+      } else if (next.round > (prev.round ?? 1)) {
+        playNewRoundSound();
+        triggerRoundSplash(next.round);
+      }
+      setTimeout(() => broadcastRef.current?.(next), 0);
+      return next;
+    });
+  }, [triggerRoundSplash]);
+
+  const handleCutThroatUndo = useCallback(() => {
+    setGame(prev => {
+      if (!prev) return prev;
+      if (prev.finalWinners?.length > 0) voidRecord(resultRecordId(prev));
+      const next = undoCutThroatDart(prev);
+      if (next.backout?.timestamp) {
+        lastBackoutRef.current = next.backout.timestamp;
+        triggerBackoutToast(`↩ Undid ${next.backout.playerName}'s last dart.`);
+      }
+      setLegsWonMap(next.legsWonMap || {});
+      setFinalWinners(next.finalWinners || []);
+      setFinalStats(next.finalStats || null);
+      setView(next.view || 'scoring');
+      setTimeout(() => broadcastRef.current?.(next), 0);
+      return next;
+    });
+  }, [triggerBackoutToast]);
+
+  const handleCutThroatEditTurn = useCallback((turnIndex, newDarts) => {
+    setGame(prev => {
+      if (!prev) return prev;
+      if (prev.finalWinners?.length > 0) voidRecord(resultRecordId(prev));
+      const next = editCutThroatTurn(prev, turnIndex, newDarts);
+      if (next.backout?.timestamp) {
+        lastBackoutRef.current = next.backout.timestamp;
+        triggerBackoutToast(`✏️ Updated ${next.backout.playerName}'s turn and recalculated scores.`);
+      }
+      setLegsWonMap(next.legsWonMap || {});
+      setFinalWinners(next.finalWinners || []);
+      setFinalStats(next.finalStats || null);
+      setView(next.view || 'scoring');
+      if (next.view === 'winner') recordCompletedGame(next);
+      setTimeout(() => broadcastRef.current?.(next), 0);
+      return next;
+    });
+  }, [triggerBackoutToast]);
+
+  // --- Cricket Count Up handlers ---
+  const handleCountUpSubmit = useCallback((playerIndex, round, darts, soundDelayMs = 0) => {
+    setGame(prev => {
+      if (!prev) return prev;
+      const next = submitCountUpTurn(prev, playerIndex, round, darts);
+      if (next.view === 'winner') {
+        setLegsWonMap(next.legsWonMap || {});
+        setFinalWinners(next.finalWinners || []);
+        setFinalStats(next.finalStats || null);
+        setView('winner');
+        recordCompletedGame(next);
+      } else if (next.round > (prev.round ?? 1)) {
+        triggerRoundSplash(next.round, 1600 + soundDelayMs);
+        if (soundDelayMs > 0) setTimeout(playNewRoundSound, soundDelayMs);
+        else playNewRoundSound();
+      }
+      setTimeout(() => broadcastRef.current?.(next), 0);
+      return next;
+    });
+  }, [triggerRoundSplash]);
+
+  const handleCountUpBackOut = useCallback((playerIndex, round) => {
+    setGame(prev => {
+      if (!prev) return prev;
+      if (prev.finalWinners?.length > 0) voidRecord(resultRecordId(prev));
+      const next = backOutCountUpTurn(prev, playerIndex, round);
+      if (next.backout?.timestamp) {
+        lastBackoutRef.current = next.backout.timestamp;
+        triggerBackoutToast(`↩ Backed out ${next.backout.playerName}'s Round ${round} score.`);
+      }
+      setLegsWonMap(next.legsWonMap || {});
+      setFinalWinners([]);
+      setFinalStats(null);
+      setView('scoring');
+      setTimeout(() => broadcastRef.current?.(next), 0);
+      return next;
+    });
+  }, [triggerBackoutToast]);
+
+  // --- Hammer Cricket handlers ---
+  const handleHammerSubmit = useCallback((playerIndex, round, darts, soundDelayMs = 0) => {
+    setGame(prev => {
+      if (!prev) return prev;
+      const next = submitHammerTurn(prev, playerIndex, round, darts);
+      if (next.view === 'winner') {
+        setLegsWonMap(next.legsWonMap || {});
+        setFinalWinners(next.finalWinners || []);
+        setFinalStats(next.finalStats || null);
+        setView('winner');
+        recordCompletedGame(next);
+      } else if (next.round > (prev.round ?? 1)) {
+        triggerRoundSplash(next.round, 1600 + soundDelayMs);
+        if (soundDelayMs > 0) setTimeout(playNewRoundSound, soundDelayMs);
+        else playNewRoundSound();
+      }
+      setTimeout(() => broadcastRef.current?.(next), 0);
+      return next;
+    });
+  }, [triggerRoundSplash]);
+
+  const handleHammerBackOut = useCallback((playerIndex, round) => {
+    setGame(prev => {
+      if (!prev) return prev;
+      if (prev.finalWinners?.length > 0) voidRecord(resultRecordId(prev));
+      const next = backOutHammerTurn(prev, playerIndex, round);
+      if (next.backout?.timestamp) {
+        lastBackoutRef.current = next.backout.timestamp;
+        triggerBackoutToast(`↩ Backed out ${next.backout.playerName}'s Round ${round} score.`);
+      }
+      setLegsWonMap(next.legsWonMap || {});
+      setFinalWinners([]);
+      setFinalStats(null);
+      setView('scoring');
+      setTimeout(() => broadcastRef.current?.(next), 0);
+      return next;
+    });
+  }, [triggerBackoutToast]);
 
 
   // --- Turn complete: called when a player finishes all their darts ---
@@ -783,11 +937,205 @@ export default function App() {
   );
 
   if (view === 'winner') {
-    const winnerNames = finalWinners.map(i => game.players[i]?.name).filter(Boolean);
-    const isPlayoff = Object.keys(playoffScores).length > 0;
-    const winnerPlayer = finalWinners.length > 0 ? game.players[finalWinners[0]] : null;
-    const rounds = winnerPlayer?.finishedRound ?? finalStats?.rounds ?? game.round ?? 1;
     const gameType = gameTypeOf(game);
+    const activeWinners = finalWinners.length > 0 ? finalWinners : (game?.finalWinners || []);
+    const winnerNames = activeWinners.map(i => game.players[i]?.name).filter(Boolean);
+    const isSharedWin = winnerNames.length > 1;
+    const winnerHeading = isSharedWin
+      ? `${winnerNames.join(' & ')} share the win!`
+      : `${winnerNames[0] || 'Player'} wins!`;
+
+    if (gameType === 'cutthroat' || gameType === 'countup' || gameType === 'hammer') {
+      const playerNames = (game.players || []).map(p => p.name);
+      const derived = gameType === 'cutthroat'
+        ? deriveCutThroatState(playerNames, game.turns || [])
+        : gameType === 'countup'
+          ? deriveCountUpState(playerNames, game.roundEntries || [])
+          : deriveHammerState(playerNames, game.roundEntries || [], game.wildTargets || [], game.hammerMode || 'open');
+
+      const sortedPlayers = [...derived.players].sort((a, b) => {
+        if (gameType === 'cutthroat') return a.score - b.score || b.closedCount - a.closedCount;
+        if (gameType === 'countup') return b.totalMarks - a.totalMarks;
+        return b.totalScore - a.totalScore || b.mpr - a.mpr;
+      });
+
+      const topWinner = derived.players[activeWinners[0]];
+      let subtitle = '';
+      if (gameType === 'cutthroat') {
+        subtitle = `Closed all 7 targets with the lowest score (${topWinner?.score ?? 0} pts)!`;
+      } else if (gameType === 'countup') {
+        subtitle = isSharedWin
+          ? `Tied at ${topWinner?.completedMarks ?? 0} / ${COUNTUP_MAX_MARKS} marks (${(topWinner?.mpr ?? 0).toFixed(2)} MPR)!`
+          : `Finished with ${topWinner?.completedMarks ?? 0} / ${COUNTUP_MAX_MARKS} marks (${(topWinner?.mpr ?? 0).toFixed(2)} MPR)!`;
+      } else {
+        const modeLbl = HAMMER_MODES[derived.hammerMode] || 'Open';
+        subtitle = derived.wonByMprTieBreak
+          ? `${modeLbl} Mode · Won on MPR tie-breaker with ${topWinner?.completedScore ?? 0} pts (${(topWinner?.mpr ?? 0).toFixed(2)} MPR)!`
+          : isSharedWin
+            ? `${modeLbl} Mode · Shared win at ${topWinner?.completedScore ?? 0} pts (${(topWinner?.mpr ?? 0).toFixed(2)} MPR)!`
+            : `${modeLbl} Mode · Finished with ${topWinner?.completedScore ?? 0} pts!`;
+      }
+
+      const roundsPlayed = gameType === 'cutthroat'
+        ? derived.currentRound
+        : gameType === 'countup'
+          ? COUNTUP_TOTAL_ROUNDS
+          : HAMMER_TOTAL_ROUNDS;
+
+      return (
+        <>
+          {backoutToastOverlay}
+          <div className="screen">
+            <div className="winner-screen">
+              <div className="trophy">🏆</div>
+              <h1>{winnerHeading}</h1>
+              <p>{subtitle}</p>
+
+              <div className="winner-rounds-badge">
+                <span className="winner-rounds-icon">🎯</span>
+                <span>
+                  {GAME_NAMES[gameType]} · <strong>{roundsPlayed} {roundsPlayed === 1 ? 'round' : 'rounds'}</strong>
+                </span>
+              </div>
+              {gameType === 'hammer' && derived.wildTargets?.length === 2 && (
+                <div style={{ fontSize: '0.85rem', color: 'var(--muted)', marginTop: '0.35rem' }}>
+                  🎲 Wild Rounds: R4 = <strong>{derived.wildTargets[0]}</strong> · R8 = <strong>{derived.wildTargets[1]}</strong>
+                </div>
+              )}
+            </div>
+
+            <div className="card">
+              <p className="section-title" style={{ marginBottom: '0.75rem' }}>Final Results</p>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+                {sortedPlayers.map((p) => {
+                  const isWinner = activeWinners.includes(p.playerIndex);
+                  const pLegs = game.players[p.playerIndex]?.legsWon ?? game.legsWonMap?.[p.name] ?? legsWonMap[p.name] ?? 0;
+                  return (
+                    <div
+                      key={p.playerIndex}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        padding: '0.7rem 0.85rem',
+                        background: 'var(--surface2)',
+                        borderRadius: '10px',
+                        border: isWinner ? '2px solid var(--accent)' : '1px solid var(--border)',
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontWeight: 800, fontSize: '1.1rem', color: isWinner ? 'var(--accent)' : 'var(--text)' }}>
+                          {isWinner ? '🏆 WINNER · ' : ''}{p.name}
+                        </div>
+                        {gameType === 'cutthroat' && (
+                          <div className="final-player-stats-row">
+                            <span className="final-stat-mpr">{p.mpr.toFixed(2)} MPR</span>
+                            <span className="final-stat-dot">•</span>
+                            <span>{p.closedCount}/7 closed</span>
+                            <span className="final-stat-dot">•</span>
+                            <span>{p.effectiveMarks} mks</span>
+                            <span className="final-stat-dot">•</span>
+                            <span>{p.dartsThrown} darts</span>
+                          </div>
+                        )}
+                        {gameType === 'countup' && (
+                          <>
+                            <div className="final-player-stats-row">
+                              <span className="final-stat-mpr">{p.mpr.toFixed(2)} MPR</span>
+                              <span className="final-stat-dot">•</span>
+                              <span>First 9: {p.first9MPR.toFixed(2)}</span>
+                              <span className="final-stat-dot">•</span>
+                              <span>Hit {Math.round(p.hitPct)}%</span>
+                              <span className="final-stat-dot">•</span>
+                              <span>{p.dartsThrown} darts</span>
+                            </div>
+                            <div className="final-round-pills">
+                              {COUNTUP_TARGETS.map((t, i) => (
+                                <span key={String(t)} className="final-round-pill">
+                                  {t === 'Bull' ? 'B' : t}:{p.roundMarks[i]}
+                                </span>
+                              ))}
+                            </div>
+                          </>
+                        )}
+                        {gameType === 'hammer' && (
+                          <div className="final-player-stats-row">
+                            <span className="final-stat-mpr">{p.mpr.toFixed(2)} MPR</span>
+                            <span className="final-stat-dot">•</span>
+                            <span>Hit {Math.round(p.hitPct)}%</span>
+                            <span className="final-stat-dot">•</span>
+                            <span>🔨 {p.hammersTaken}</span>
+                            <span className="final-stat-dot">•</span>
+                            <span>Best {p.bestRound ?? '—'}</span>
+                            <span className="final-stat-dot">•</span>
+                            <span>{p.dartsThrown} darts</span>
+                          </div>
+                        )}
+                      </div>
+                      <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.15rem', flexShrink: 0, marginLeft: '0.5rem' }}>
+                        <span style={{ color: 'var(--text)', fontWeight: 900, fontSize: '1.25rem' }}>
+                          {gameType === 'cutthroat' && `${p.score} pts`}
+                          {gameType === 'countup' && `${p.completedMarks}/${COUNTUP_MAX_MARKS}`}
+                          {gameType === 'hammer' && `${p.completedScore} pts`}
+                        </span>
+                        <span style={{ color: 'var(--accent)', fontWeight: 800, fontSize: '0.88rem' }}>
+                          🏆 {pLegs} Leg{pLegs !== 1 ? 's' : ''}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="winner-actions" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginTop: '0.75rem', width: '100%' }}>
+              <button
+                className="btn-secondary btn-backout-large"
+                onClick={() => {
+                  if (gameType === 'cutthroat') {
+                    if (window.confirm('Undo the winning dart and resume the game?')) {
+                      handleCutThroatUndo();
+                    }
+                  } else {
+                    const lastRound = gameType === 'countup' ? COUNTUP_TOTAL_ROUNDS : HAMMER_TOTAL_ROUNDS;
+                    const pIdx = activeWinners[0] ?? 0;
+                    const pName = game.players[pIdx]?.name || 'winner';
+                    if (window.confirm(`Back out ${pName}'s Round ${lastRound} score and resume the game?`)) {
+                      if (gameType === 'countup') handleCountUpBackOut(pIdx, lastRound);
+                      else handleHammerBackOut(pIdx, lastRound);
+                    }
+                  }
+                }}
+              >
+                {gameType === 'cutthroat' ? '↩ Undo Winning Dart & Resume Game' : '↩ Back Out Final Round & Resume Game'}
+              </button>
+              <button className="btn-primary" onClick={handleRestart}>
+                🏠 Exit to Main Lobby
+              </button>
+              <button className="btn-secondary" onClick={() => setView('leaderboard')}>
+                🏆 View Leaderboard &amp; Stats
+              </button>
+              <button
+                className="btn-secondary"
+                onClick={() => {
+                  const pNames = game.players.map(p => p.name);
+                  handleRoomStart(pNames, true, game.tieBreaker, gameType, {
+                    hammerMode: game.hammerMode,
+                    sharedDevice: game.sharedDevice,
+                  });
+                }}
+              >
+                🎯 Next Game / Rematch
+              </button>
+            </div>
+          </div>
+        </>
+      );
+    }
+
+    const isPlayoff = Object.keys(playoffScores).length > 0;
+    const winnerPlayer = activeWinners.length > 0 ? game.players[activeWinners[0]] : null;
+    const rounds = winnerPlayer?.finishedRound ?? finalStats?.rounds ?? game.round ?? 1;
     const isCricket = gameType === 'cricket';
     const winnerPastBull = getPastBullNumber(winnerPlayer, gameType);
     const closedText = isCricket
@@ -957,8 +1305,69 @@ export default function App() {
     );
   }
 
-  // scoring view — select active player based on myPlayerName or currentPlayerIndex
-  const matchedIdx = myPlayerName
+  // scoring view — dispatch by game mode
+  const activeGameType = gameTypeOf(game);
+
+  if (activeGameType === 'cutthroat') {
+    return (
+      <>
+        {splashOverlay}
+        {backoutToastOverlay}
+        <CutThroatScreen
+          game={game}
+          myPlayerName={myPlayerName}
+          roomCode={roomCode}
+          onRecordDart={handleCutThroatDart}
+          onUndoDart={handleCutThroatUndo}
+          onEditTurn={handleCutThroatEditTurn}
+          onShowScoreboard={() => setView('scoreboard')}
+          onSync={forceSync}
+          onQuit={handleRestart}
+        />
+      </>
+    );
+  }
+
+  if (activeGameType === 'countup') {
+    return (
+      <>
+        {splashOverlay}
+        {backoutToastOverlay}
+        <CountUpScreen
+          game={game}
+          myPlayerName={myPlayerName}
+          roomCode={roomCode}
+          onSubmitTurn={handleCountUpSubmit}
+          onBackOutTurn={handleCountUpBackOut}
+          onShowScoreboard={() => setView('scoreboard')}
+          onSync={forceSync}
+          onQuit={handleRestart}
+        />
+      </>
+    );
+  }
+
+  if (activeGameType === 'hammer') {
+    return (
+      <>
+        {splashOverlay}
+        {backoutToastOverlay}
+        <HammerScreen
+          game={game}
+          myPlayerName={myPlayerName}
+          roomCode={roomCode}
+          onSubmitTurn={handleHammerSubmit}
+          onBackOutTurn={handleHammerBackOut}
+          onShowScoreboard={() => setView('scoreboard')}
+          onSync={forceSync}
+          onQuit={handleRestart}
+        />
+      </>
+    );
+  }
+
+  // Johann's Folly / Standard Cricket scoring view
+  const matchedIdx = !game.sharedDevice && myPlayerName
     ? game.players.findIndex(p => p.name?.trim().toLowerCase() === myPlayerName.trim().toLowerCase())
     : -1;
   const activeIdx = matchedIdx >= 0 ? matchedIdx : (game.currentPlayerIndex ?? 0);
@@ -973,7 +1382,7 @@ export default function App() {
         game={game}
         player={activePlayer}
         playerIndex={activeIdx}
-        myPlayerName={myPlayerName}
+        myPlayerName={game.sharedDevice ? null : myPlayerName}
         roomCode={roomCode}
         onTurnComplete={handleTurnComplete}
         onBackOutScore={handleBackOutScore}

@@ -7,6 +7,12 @@ import Leaderboard from './Leaderboard.jsx';
 import PlayerStats from './PlayerStats.jsx';
 import RoomLobby from './RoomLobby.jsx';
 import ScoringScreen from './ScoringScreen.jsx';
+import CutThroatScreen from './CutThroatScreen.jsx';
+import CountUpScreen from './CountUpScreen.jsx';
+import HammerScreen from './HammerScreen.jsx';
+import { createCutThroatGame, recordCutThroatDart } from '../cutThroatCricket.js';
+import { createCountUpGame, submitCountUpTurn } from '../cricketCountUp.js';
+import { createHammerGame, submitHammerTurn } from '../hammerCricket.js';
 import { getPlayerDetails } from '../leaderboard.js';
 
 function fakeStorage(initial = {}) {
@@ -110,6 +116,9 @@ describe('RoomLobby', () => {
     expect(html).toContain('Dover');
     expect(html).toContain("Johann&#x27;s Folly");
     expect(html).toContain('Cricket');
+    expect(html).toContain('Cut-Throat Cricket');
+    expect(html).toContain('Cricket Count Up');
+    expect(html).toContain('Hammer Cricket');
     expect(html).toContain('Wait until all users have entered the room to click start.');
     expect(html).toContain('Start Game');
     expect(html).toMatch(/Version \d+ · Released [A-Z][a-z]{2} \d{1,2}, \d{4}/);
@@ -259,5 +268,103 @@ describe('Leaderboard and PlayerStats', () => {
     expect(detailHtml).toContain('Head-to-Head vs League');
     expect(detailHtml).toContain('Johann');
     expect(detailHtml).toContain('Game History');
+  });
+});
+
+describe('New Cricket mode screens', () => {
+  it('CutThroatScreen renders marks grid, dump callout, leading indicator, and current player without relying on color alone', () => {
+    let game = createCutThroatGame(['Alice', 'Bob', 'Carol']);
+    game = recordCutThroatDart(game, { target: 20, mult: 3 }); // Alice closes 20
+    game = recordCutThroatDart(game, { target: 20, mult: 3 }); // dumps +60 on Bob and Carol
+
+    const html = renderToString(
+      <CutThroatScreen
+        game={game}
+        myPlayerName="Alice"
+        roomCode="TEST"
+        onRecordDart={() => {}}
+        onUndoDart={() => {}}
+        onEditTurn={() => {}}
+        onQuit={() => {}}
+      />
+    ).replaceAll('<!-- -->', '');
+
+    expect(html).toContain('Cut-Throat');
+    expect(html).toContain('dumped');
+    expect(html).toContain('+60 pts');
+    expect(html).toContain('Bob, Carol');
+    expect(html).toContain('★ LOW');
+    expect(html).toContain('▶ THROWING');
+    expect(html).toContain('1 dart left');
+    expect(html).toContain('⊗'); // closed mark symbol
+    expect(html).toContain('—'); // open 0 mark symbol
+  });
+
+  it('CountUpScreen renders current round/target, per-round marks, running total, and hides Triple on Bull round', () => {
+    let game = createCountUpGame(['Solo']);
+    for (let r = 1; r <= 6; r++) {
+      const target = [20, 19, 18, 17, 16, 15][r - 1];
+      game = submitCountUpTurn(game, 0, r, [{ target, mult: 1 }, { target, mult: 1 }, { target: null, mult: 0 }]);
+    }
+
+    const html = renderToString(
+      <CountUpScreen
+        game={game}
+        myPlayerName="Solo"
+        onSubmitTurn={() => {}}
+        onBackOutTurn={() => {}}
+        onQuit={() => {}}
+      />
+    ).replaceAll('<!-- -->', '');
+
+    expect(html).toContain('Round 7 / 7');
+    expect(html).toContain('🎯 Bull');
+    expect(html).toContain('12 / 60');
+    expect(html).toContain('Outer Bull (+1)');
+    expect(html).toContain('Inner Bull (+2)');
+    expect(html).not.toContain('Triple (+3)');
+  });
+
+  it('HammerScreen hides future Wilds, reveals current Wild with label, shows next-dart multiplier, and displays negative scores', () => {
+    let game = createHammerGame(['Alice'], {}, { wildTargets: [14, 'Bull'], hammerMode: 'masters' });
+    // Round 1: hammer (-60)
+    game = submitHammerTurn(game, 0, 1, [{ target: null, mult: 0 }, { target: null, mult: 0 }, { target: null, mult: 0 }]);
+
+    const htmlR2 = renderToString(
+      <HammerScreen
+        game={game}
+        myPlayerName="Alice"
+        onSubmitTurn={() => {}}
+        onBackOutTurn={() => {}}
+        onQuit={() => {}}
+      />
+    ).replaceAll('<!-- -->', '');
+
+    expect(htmlR2).toContain('Hammer · Masters');
+    expect(htmlR2).toContain('Round 2 / 8');
+    expect(htmlR2).toContain('Wild?');
+    expect(htmlR2).not.toContain('W:14'); // Wild 1 not revealed until Round 4
+    expect(htmlR2).toContain('-60');
+    expect(htmlR2).toContain('×1');
+    expect(htmlR2).toContain('0 · Masters');
+
+    // Advance to Round 4 (first Wild = 14)
+    game = submitHammerTurn(game, 0, 2, [{ target: null, mult: 0 }, { target: null, mult: 0 }, { target: null, mult: 0 }]);
+    game = submitHammerTurn(game, 0, 3, [{ target: null, mult: 0 }, { target: null, mult: 0 }, { target: null, mult: 0 }]);
+
+    const htmlR4 = renderToString(
+      <HammerScreen
+        game={game}
+        myPlayerName="Alice"
+        onSubmitTurn={() => {}}
+        onBackOutTurn={() => {}}
+        onQuit={() => {}}
+      />
+    ).replaceAll('<!-- -->', '');
+
+    expect(htmlR4).toContain('Round 4 / 8');
+    expect(htmlR4).toContain('🎲 WILD');
+    expect(htmlR4).toContain('W:14');
+    expect(htmlR4).toContain('Wild?'); // Round 8 Wild still hidden!
   });
 });
