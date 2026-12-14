@@ -63,9 +63,19 @@ export function getOpenRooms() {
   return Array.from(allMap.values());
 }
 
-export function setRoomPlayerPresence(roomCode, playerName) {
-  localStorage.setItem(`${PLAYER_PREFIX}${roomCode}:${playerName}`, JSON.stringify({ playerName, updatedAt: Date.now() }));
-  publishNetworkRoomEvent(roomCode, { type: 'room_joined', ...versionStamp(playerName) });
+export function setRoomPlayerPresence(roomCode, playerName, localGuests = []) {
+  const cleanGuests = Array.isArray(localGuests)
+    ? localGuests.map(n => (typeof n === 'string' ? n.trim() : '')).filter(Boolean)
+    : [];
+  localStorage.setItem(
+    `${PLAYER_PREFIX}${roomCode}:${playerName}`,
+    JSON.stringify({ playerName, localGuests: cleanGuests, updatedAt: Date.now() }),
+  );
+  publishNetworkRoomEvent(roomCode, {
+    type: 'room_joined',
+    localGuests: cleanGuests,
+    ...versionStamp(playerName),
+  });
 }
 
 export function removeRoomPlayerPresence(roomCode, playerName) {
@@ -73,7 +83,7 @@ export function removeRoomPlayerPresence(roomCode, playerName) {
   publishNetworkRoomEvent(roomCode, { type: 'room_left', playerName });
 }
 
-export function getActiveRoomPlayers(roomCode) {
+export function getActiveRoomPlayerEntries(roomCode) {
   const prefix = `${PLAYER_PREFIX}${roomCode}:`;
   const joined = [];
   const staleKeys = [];
@@ -83,9 +93,12 @@ export function getActiveRoomPlayers(roomCode) {
       try {
         const val = JSON.parse(localStorage.getItem(key));
         const playerName = val?.playerName ?? key.slice(prefix.length);
+        const localGuests = Array.isArray(val?.localGuests)
+          ? val.localGuests.map(n => (typeof n === 'string' ? n.trim() : '')).filter(Boolean)
+          : [];
         const updatedAt = Number(val?.updatedAt);
         if (playerName && isFresh(updatedAt, PLAYER_TTL_MS)) {
-          joined.push(playerName);
+          joined.push({ playerName, localGuests });
         } else {
           staleKeys.push(key);
         }
@@ -96,6 +109,10 @@ export function getActiveRoomPlayers(roomCode) {
   }
   staleKeys.forEach(key => localStorage.removeItem(key));
   return joined;
+}
+
+export function getActiveRoomPlayers(roomCode) {
+  return getActiveRoomPlayerEntries(roomCode).map(entry => entry.playerName);
 }
 
 export function clearRoom(roomCode) {

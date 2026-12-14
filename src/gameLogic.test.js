@@ -805,25 +805,34 @@ describe('new Cricket modes integration in createGame and mergeGameState', () =>
     }
   });
 
-  it('supports hybrid local + online rooms via hostLocalPlayers and preserves it across mergeGameState', () => {
+  it('supports hybrid local + online rooms for BOTH host and remote joiners via devicePlayersMap and preserves it across mergeGameState', () => {
+    const devicePlayersMap = {
+      ben: ['Ben', 'HostGuest'],
+      alex: ['Alex', 'RemoteGuest'],
+    };
     for (const type of ['folly', 'cricket', 'cutthroat', 'countup', 'hammer']) {
-      const game = createGame(['Ben', 'Alex', 'Guest'], {}, 'playoff', type, {
+      const game = createGame(['Ben', 'HostGuest', 'Alex', 'RemoteGuest', 'Sam'], {}, 'playoff', type, {
         sharedDevice: false,
-        hostLocalPlayers: ['Ben', 'Guest'],
+        hostLocalPlayers: ['Ben', 'HostGuest'],
+        devicePlayersMap,
         wildTargets: [14, 'Bull'],
       });
 
-      // Host device controls Ben (0) and Guest (2), NOT remote player Alex (1)
-      expect(getLocalPlayerIndices(game, 'Ben', true)).toEqual([0, 2]);
-      // Online player's device controls only Alex (1)
-      expect(getLocalPlayerIndices(game, 'Alex', false)).toEqual([1]);
+      // Host device controls Ben (0) and HostGuest (1)
+      expect(getLocalPlayerIndices(game, 'Ben', true)).toEqual([0, 1]);
+      // Remote joiner Alex's device controls Alex (2) and RemoteGuest (3)
+      expect(getLocalPlayerIndices(game, 'Alex', false)).toEqual([2, 3]);
+      // Remote joiner Sam (no local guests) controls only Sam (4)
+      expect(getLocalPlayerIndices(game, 'Sam', false)).toEqual([4]);
 
-      // Syncing with remote phone preserves hostLocalPlayers
-      const remoteCopy = { ...game, hostLocalPlayers: null };
+      // Syncing with remote phone preserves devicePlayersMap & hostLocalPlayers
+      const remoteCopy = { ...game, hostLocalPlayers: null, devicePlayersMap: null };
       const merged1 = mergeGameState(game, remoteCopy);
       const merged2 = mergeGameState(remoteCopy, game);
-      expect(merged1.hostLocalPlayers).toEqual(['Ben', 'Guest']);
-      expect(merged2.hostLocalPlayers).toEqual(['Ben', 'Guest']);
+      expect(merged1.devicePlayersMap).toEqual(devicePlayersMap);
+      expect(merged2.devicePlayersMap).toEqual(devicePlayersMap);
+      expect(merged1.hostLocalPlayers).toEqual(['Ben', 'HostGuest']);
+      expect(merged2.hostLocalPlayers).toEqual(['Ben', 'HostGuest']);
     }
   });
 });

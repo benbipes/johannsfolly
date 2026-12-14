@@ -430,6 +430,9 @@ export function createCutThroatGame(playerNames, legsWonMap = {}, options = {}) 
     hostLocalPlayers: Array.isArray(options.hostLocalPlayers) && options.hostLocalPlayers.length > 1
       ? [...options.hostLocalPlayers]
       : null,
+    devicePlayersMap: options.devicePlayersMap && Object.keys(options.devicePlayersMap).length > 0
+      ? { ...options.devicePlayersMap }
+      : null,
   };
 }
 
@@ -580,5 +583,6 @@ export function mergeCutThroatGame(localGame, remoteGame) {
     resultSeq: Math.max(localGame.resultSeq ?? 0, remoteGame.resultSeq ?? 0),
     stateSeq: Math.max(localGame.stateSeq ?? 0, remoteGame.stateSeq ?? 0),
     hostLocalPlayers: localGame.hostLocalPlayers || remoteGame.hostLocalPlayers || null,
+    devicePlayersMap: localGame.devicePlayersMap || remoteGame.devicePlayersMap || null,
   });
 }

@@ -1123,6 +1123,7 @@ export default function App() {
                     hammerMode: game.hammerMode,
                     sharedDevice: game.sharedDevice,
                     hostLocalPlayers: game.hostLocalPlayers,
+                    devicePlayersMap: game.devicePlayersMap,
                   });
                 }}
               >
@@ -1258,6 +1259,7 @@ export default function App() {
             handleRoomStart(playerNames, true, game.tieBreaker, gameTypeOf(game), {
               sharedDevice: game.sharedDevice,
               hostLocalPlayers: game.hostLocalPlayers,
+              devicePlayersMap: game.devicePlayersMap,
             });
           }}>
             🎯 Next Game / Rematch
