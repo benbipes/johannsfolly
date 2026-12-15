@@ -68,6 +68,8 @@ export default function RoomLobby({ roomCode, isHost, myPlayerName, defaultTieBr
   const [waiting, setWaiting] = useState(!isHost);
   // Joiner: list of all players in the room (received from host)
   const [allPlayers, setAllPlayers] = useState(myPlayerName ? [myPlayerName] : []);
+  // Joiner: the players on each phone, as the host names them (a clashing guest is renamed).
+  const [hostDevices, setHostDevices] = useState(null);
   const channelRef = useRef(null);
 
   // Host: announce room creation and keep it open; close on unmount
@@ -208,12 +210,12 @@ export default function RoomLobby({ roomCode, isHost, myPlayerName, defaultTieBr
           if (nextJoined.length >= MAX_PLAYERS - 1) break;
         }
         const next = [hostName, ...nextJoined];
-        const combined = getCombinedPlayers(next, localExtrasRef.current, nextGuestsMap);
+        const { players: combined, byDevice: devices } = combineRoomPlayers(next[0], localExtrasRef.current, next.slice(1), nextGuestsMap);
         localStorage.setItem(`room-players-list:${roomCode}`, JSON.stringify(combined));
         try {
-          channel.postMessage({ type: 'player_list', players: combined, tieBreaker: tieBreakerRef.current, gameType: gameTypeRef.current, hammerMode: hammerModeRef.current });
+          channel.postMessage({ type: 'player_list', players: combined, devices, tieBreaker: tieBreakerRef.current, gameType: gameTypeRef.current, hammerMode: hammerModeRef.current });
         } catch { /* ignore */ }
-        publishNetworkRoomEvent(roomCode, { type: 'player_list', players: combined, tieBreaker: tieBreakerRef.current, gameType: gameTypeRef.current, hammerMode: hammerModeRef.current, ...versionStamp(next[0]) });
+        publishNetworkRoomEvent(roomCode, { type: 'player_list', players: combined, devices, tieBreaker: tieBreakerRef.current, gameType: gameTypeRef.current, hammerMode: hammerModeRef.current, ...versionStamp(next[0]) });
         return next;
       });
     }
@@ -286,6 +288,7 @@ export default function RoomLobby({ roomCode, isHost, myPlayerName, defaultTieBr
         setWaiting(false); // App will handle the state update and view change
       } else if (event.data?.type === 'player_list' && Array.isArray(event.data.players)) {
         setAllPlayers(event.data.players.filter(Boolean));
+        if (event.data.devices) setHostDevices(event.data.devices);
         if (event.data.tieBreaker) setTieBreaker(event.data.tieBreaker);
         if (event.data.gameType) setGameType(event.data.gameType);
         if (event.data.hammerMode) setHammerMode(event.data.hammerMode);
@@ -300,6 +303,7 @@ export default function RoomLobby({ roomCode, isHost, myPlayerName, defaultTieBr
         setWaiting(false);
       } else if (event?.type === 'player_list' && Array.isArray(event.players)) {
         setAllPlayers(event.players.filter(Boolean));
+        if (event.devices) setHostDevices(event.devices);
         if (event.tieBreaker) setTieBreaker(event.tieBreaker);
         if (event.gameType) setGameType(event.gameType);
         if (event.hammerMode) setHammerMode(event.hammerMode);
@@ -346,14 +350,14 @@ export default function RoomLobby({ roomCode, isHost, myPlayerName, defaultTieBr
 
   // Tells the other phones in the room who's in it and which game it is.
   function publishPlayerList(next, extras = localExtrasRef.current) {
-    const combined = getCombinedPlayers(next, extras, remoteGuestsRef.current);
+    const { players: combined, byDevice: devices } = combineRoomPlayers(next[0], extras, next.slice(1), remoteGuestsRef.current);
     try {
       localStorage.setItem(`room-players-list:${roomCode}`, JSON.stringify(combined));
       const channel = new BroadcastChannel(`jf:room:${roomCode}`);
-      channel.postMessage({ type: 'player_list', players: combined, tieBreaker: tieBreakerRef.current, gameType: gameTypeRef.current, hammerMode: hammerModeRef.current });
+      channel.postMessage({ type: 'player_list', players: combined, devices, tieBreaker: tieBreakerRef.current, gameType: gameTypeRef.current, hammerMode: hammerModeRef.current });
       channel.close();
     } catch { /* ignore */ }
-    publishNetworkRoomEvent(roomCode, { type: 'player_list', players: combined, tieBreaker: tieBreakerRef.current, gameType: gameTypeRef.current, hammerMode: hammerModeRef.current, ...versionStamp(combined[0]) });
+    publishNetworkRoomEvent(roomCode, { type: 'player_list', players: combined, devices, tieBreaker: tieBreakerRef.current, gameType: gameTypeRef.current, hammerMode: hammerModeRef.current, ...versionStamp(combined[0]) });
   }
 
   function updateName(i, val) {
@@ -415,7 +419,8 @@ export default function RoomLobby({ roomCode, isHost, myPlayerName, defaultTieBr
   }
 
   const limits = GAME_PLAYER_LIMITS[gameType] ?? { min: 1, max: MAX_PLAYERS };
-  const filled = getCombinedPlayers(names, localExtras, remoteGuests);
+  const roomPlayers = combineRoomPlayers(names[0], localExtras, names.slice(1), remoteGuests);
+  const filled = roomPlayers.players;
   const canStart = filled.length >= limits.min && filled.length <= limits.max;
 
   function handleStart() {
@@ -468,8 +473,15 @@ export default function RoomLobby({ roomCode, isHost, myPlayerName, defaultTieBr
 
   // ── Joiner waiting screen ─────────────────────────────────────
   if (!isHost) {
-    const ownLocalSet = new Set(cleanNames(localExtras).map(n => n.toLowerCase()));
+    const ownGuestsFromHost = hostDevices?.[(myPlayerName || '').trim().toLowerCase()]?.slice(1) ?? [];
+    const ownLocalSet = new Set([...cleanNames(localExtras), ...ownGuestsFromHost].map(n => n.toLowerCase()));
     const displayedPlayers = allPlayers.filter(name => !ownLocalSet.has((name || '').trim().toLowerCase()));
+    // Which name each of this phone's guests will play under, once the host has it.
+    const playsAs = idx => {
+      const cleanIdx = localExtras.slice(0, idx).filter(n => (n || '').trim()).length;
+      const assigned = ownGuestsFromHost[cleanIdx];
+      return assigned && assigned !== (localExtras[idx] || '').trim() ? assigned : null;
+    };
     const totalRoomCount = new Set([...allPlayers, ...cleanNames(localExtras)].map(n => (n || '').trim().toLowerCase()).filter(Boolean)).size;
 
     return (
@@ -542,7 +554,9 @@ export default function RoomLobby({ roomCode, isHost, myPlayerName, defaultTieBr
                   spellCheck={false}
                   aria-label={`Local player ${idx + 1} name`}
                 />
-                <span className="room-player-tag room-player-tag-you">local</span>
+                <span className="room-player-tag room-player-tag-you" style={playsAs(idx) ? { textTransform: 'none' } : undefined}>
+                  {playsAs(idx) ? `plays as ${playsAs(idx)}` : 'local'}
+                </span>
                 <button
                   type="button"
                   className="remove-btn"
@@ -662,7 +676,7 @@ export default function RoomLobby({ roomCode, isHost, myPlayerName, defaultTieBr
           {/* Joined players (and any local guests on their devices) — read-only */}
           {names.slice(1).map((name, i) => {
             const norm = name.trim().toLowerCase();
-            const guests = remoteGuests[norm] || [];
+            const guests = roomPlayers.byDevice[norm]?.slice(1) ?? [];
             return (
               <div key={i + 1} style={{ display: 'contents' }}>
                 <div className="room-player-item">
