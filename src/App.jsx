@@ -24,7 +24,7 @@ import { isUnlocked } from './groupCode.js';
 import { loadActiveSession, saveActiveSession } from './session.js';
 import { viewAfterSync } from './views.js';
 import { recordGame, voidRecord, clearCacheKeepHistory } from './leaderboard.js';
-import { playNewRoundSound, reunlockAllAudio } from './audio.js';
+import { playJoinRoomSound, playNewRoundSound, reunlockAllAudio } from './audio.js';
 
 function generateRoomCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -244,6 +244,7 @@ export default function App() {
   }
 
   function handleJoinRoom(code) {
+    playJoinRoomSound();
     setRoomCode(code);
     setIsHost(false);
     setMyPlayerName(loggedInUser);

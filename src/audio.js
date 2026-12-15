@@ -25,6 +25,8 @@ const SOUND_FILES = {
   mf5: 'audio/mf5.m4a',
   mf6: 'audio/mf6.m4a',
   mf7: 'audio/mf7.m4a',
+  join1: 'audio/joinswallow.wav',
+  join2: 'audio/joingrunt.wav',
 };
 
 let soundEnabled = true;
@@ -252,6 +254,19 @@ export function playBridgeSplash() {
     // The splash, then the water crashing back down
     wash(impact, 1.0, 3500, 220, 1.7);
     wash(impact + 0.3, 0.45, 1600, 180, 1.4);
+  } catch { /* ignore */ }
+}
+
+/** Plays one of the join sounds, picked at random, when someone joins a room. */
+export function playJoinRoomSound() {
+  if (!soundEnabled) return;
+  unlockAudio();
+  const key = Math.random() < 0.5 ? 'join1' : 'join2';
+  if (playBuffer(key)) return;
+  // Not decoded yet (the first tap of a visit): play the file directly instead.
+  try {
+    const audio = new Audio(getAudioUrl(SOUND_FILES[key]));
+    audio.play().catch(() => {});
   } catch { /* ignore */ }
 }
 
