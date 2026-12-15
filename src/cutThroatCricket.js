@@ -436,13 +436,29 @@ export function createCutThroatGame(playerNames, legsWonMap = {}, options = {}) 
   };
 }
 
+// Each dart gets an id, so a merge can tell a dart another phone hasn't seen from one it undid.
+function makeDartId() {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function withDartId(dart, id) {
+  return { ...normalizeCutThroatDart(dart), id: id || makeDartId() };
+}
+
+// Ids of darts that were undone or replaced by an edit, so merges don't bring them back.
+function removeDartIds(game, darts) {
+  const removed = { ...game.removedDartIds };
+  (darts || []).forEach(d => { if (d?.id) removed[d.id] = true; });
+  return removed;
+}
+
 /** Appends one thrown dart for the current player and returns the updated game state. */
 export function recordCutThroatDart(game, dart) {
   const playerNames = (game.players || []).map(p => p.name);
   const derived = deriveCutThroatState(playerNames, game.turns || []);
   if (derived.isOver || playerNames.length === 0) return game;
 
-  const normDart = normalizeCutThroatDart(dart);
+  const normDart = withDartId(dart, dart?.id);
   const turns = (game.turns || []).map(t => ({ ...t, darts: [...t.darts] }));
 
   if (derived.activeTurnIndex !== null) {
@@ -470,7 +486,7 @@ export function undoCutThroatDart(game, timestamp = Date.now()) {
 
   const lastTurn = turns[turns.length - 1];
   const playerName = game.players?.[lastTurn.playerIndex]?.name || 'Player';
-  lastTurn.darts.pop();
+  const undoneDart = lastTurn.darts.pop();
   if (lastTurn.darts.length === 0) {
     turns.pop();
   }
@@ -482,6 +498,7 @@ export function undoCutThroatDart(game, timestamp = Date.now()) {
     resultSeq: (game.resultSeq ?? 0) + (hadResult ? 1 : 0),
     stateSeq: (game.stateSeq ?? 0) + 1,
     updatedAt: timestamp,
+    removedDartIds: removeDartIds(game, [undoneDart]),
     backout: {
       playerIndex: lastTurn.playerIndex,
       playerName,
@@ -493,7 +510,7 @@ export function undoCutThroatDart(game, timestamp = Date.now()) {
 /** Replaces the darts of an existing turn and re-derives the entire game from scratch. */
 export function editCutThroatTurn(game, turnIndex, newDarts, timestamp = Date.now()) {
   if (!Array.isArray(game.turns) || turnIndex < 0 || turnIndex >= game.turns.length) return game;
-  const cleanedDarts = (newDarts || []).slice(0, 3).map(normalizeCutThroatDart);
+  const cleanedDarts = (newDarts || []).slice(0, 3).map(d => withDartId(d));
   const turns = game.turns.map((t, idx) =>
     idx === turnIndex ? { ...t, darts: cleanedDarts } : { ...t, darts: [...t.darts] }
   );
@@ -507,6 +524,7 @@ export function editCutThroatTurn(game, turnIndex, newDarts, timestamp = Date.no
     resultSeq: (game.resultSeq ?? 0) + (hadResult ? 1 : 0),
     stateSeq: (game.stateSeq ?? 0) + 1,
     updatedAt: timestamp,
+    removedDartIds: removeDartIds(game, game.turns[turnIndex].darts),
     backout: {
       playerIndex,
       playerName,
@@ -539,6 +557,20 @@ function isPrefixTurns(shorter, longer) {
 }
 
 /**
+ * Darts that `other` added at the end of its log that `winner` has never seen. They were
+ * thrown while another phone was undoing or editing, so they're added back, not dropped.
+ * Darts from before ids existed are treated as already seen.
+ */
+function missedDarts(winner, other, removed) {
+  const known = new Set(Object.keys(removed));
+  (winner.turns || []).forEach(t => t.darts.forEach(d => { if (d?.id) known.add(d.id); }));
+  const otherDarts = (other.turns || []).flatMap(t => t.darts);
+  let lastKnown = -1;
+  otherDarts.forEach((d, i) => { if (!d?.id || known.has(d.id)) lastKnown = i; });
+  return otherDarts.slice(lastKnown + 1);
+}
+
+/**
  * Deterministically merges two copies of a Cut-Throat Cricket game so every phone
  * converges to the exact same turn log and derived scores regardless of arrival order.
  */
@@ -549,10 +581,16 @@ export function mergeCutThroatGame(localGame, remoteGame) {
   const localBackout = localGame.backout?.timestamp || 0;
   const remoteBackout = remoteGame.backout?.timestamp || 0;
 
+  const removedDartIds = { ...localGame.removedDartIds, ...remoteGame.removedDartIds };
+
   let chosen;
   if (localBackout !== remoteBackout) {
-    // Newer undo/edit wins outright so rollbacks never get overwritten by stale state
-    chosen = remoteBackout > localBackout ? remoteGame : localGame;
+    // The newer undo or edit wins, so a rollback is never overwritten by an older copy.
+    // Darts the other phone entered meanwhile are added back on top of it.
+    const winner = remoteBackout > localBackout ? remoteGame : localGame;
+    const other = winner === remoteGame ? localGame : remoteGame;
+    chosen = missedDarts(winner, other, removedDartIds)
+      .reduce((game, dart) => recordCutThroatDart(game, dart), winner);
   } else {
     const localSeq = localGame.stateSeq ?? countTotalDarts(localGame.turns);
     const remoteSeq = remoteGame.stateSeq ?? countTotalDarts(remoteGame.turns);
@@ -582,6 +620,8 @@ export function mergeCutThroatGame(localGame, remoteGame) {
     createdAt: Math.min(localGame.createdAt || Infinity, remoteGame.createdAt || Infinity) || Date.now(),
     resultSeq: Math.max(localGame.resultSeq ?? 0, remoteGame.resultSeq ?? 0),
     stateSeq: Math.max(localGame.stateSeq ?? 0, remoteGame.stateSeq ?? 0),
+    updatedAt: Math.max(localGame.updatedAt ?? 0, remoteGame.updatedAt ?? 0) || chosen.updatedAt,
+    removedDartIds,
     hostLocalPlayers: localGame.hostLocalPlayers || remoteGame.hostLocalPlayers || null,
     devicePlayersMap: localGame.devicePlayersMap || remoteGame.devicePlayersMap || null,
   });

@@ -17,6 +17,7 @@ import {
   unlockAudio,
 } from '../audio.js';
 import logoImg from '../assets/logo.png';
+import WatchingCard from './WatchingCard.jsx';
 
 export default function CountUpScreen({
   game,
@@ -43,9 +44,11 @@ export default function CountUpScreen({
   const boundIdx = !game.sharedDevice && myPlayerName
     ? playerNames.findIndex(n => n.trim().toLowerCase() === myPlayerName.trim().toLowerCase())
     : -1;
-  const controllableIndices = Array.isArray(localPlayerIndices) && localPlayerIndices.length > 0
+  const controllableIndices = Array.isArray(localPlayerIndices)
     ? localPlayerIndices
     : (boundIdx >= 0 && game.players.length > 1 ? [boundIdx] : playerNames.map((_, i) => i));
+  // A phone with no player in the game only watches.
+  const isWatching = controllableIndices.length === 0;
   const preferredIdx = controllableIndices.find(idx => !baseDerived.players[idx]?.scoredCurrentRound)
     ?? controllableIndices[0]
     ?? baseDerived.nextPlayerIndex;
@@ -91,7 +94,7 @@ export default function CountUpScreen({
   }
 
   function handleDarts(entries, { bridge = false } = {}) {
-    if (isRoundScored || darts.length >= 3 || derived.isOver) return;
+    if (isWatching || isRoundScored || darts.length >= 3 || derived.isOver) return;
     unlockAudio();
 
     const newDarts = [...darts, ...entries].slice(0, 3);
@@ -218,7 +221,9 @@ export default function CountUpScreen({
 
       <div className="scoring-main-body">
         <div className="scoring-turn-column">
-          {isRoundScored ? (
+          {isWatching ? (
+            <WatchingCard myPlayerName={myPlayerName} />
+          ) : isRoundScored ? (
             <div className="card" style={{ textAlign: 'center', padding: '1.25rem 1rem' }}>
               <div style={{ fontSize: '2.2rem', lineHeight: 1, marginBottom: '0.35rem', color: 'var(--accent)' }}>✓</div>
               <h2>Round {currentRound} ({currentTarget}) submitted</h2>

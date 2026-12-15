@@ -12,6 +12,7 @@ import {
   unlockAudio,
 } from '../audio.js';
 import logoImg from '../assets/logo.png';
+import WatchingCard from './WatchingCard.jsx';
 
 const PAD_MARK_SYMBOLS = ['', '/', '✕', '⊗'];
 const MARK_STATE_WORDS = ['0 marks', '1 mark', '2 marks', 'closed'];
@@ -73,6 +74,7 @@ function MarkCell({ count, isDead, playerName, target }) {
 export default function CutThroatScreen({
   game,
   myPlayerName,
+  localPlayerIndices,
   roomCode,
   onRecordDart,
   onUndoDart,
@@ -94,6 +96,8 @@ export default function CutThroatScreen({
   );
 
   const currentPlayer = derived.players[derived.currentPlayerIndex] || derived.players[0];
+  // A phone with no player in the game only watches. Any player's phone can enter darts.
+  const isWatching = Array.isArray(localPlayerIndices) && localPlayerIndices.length === 0;
 
   function handleToggleSound() {
     setSoundOn(toggleSound());
@@ -109,7 +113,7 @@ export default function CutThroatScreen({
   }
 
   function handleEnterDart(target, mult) {
-    if (derived.isOver) return;
+    if (isWatching || derived.isOver) return;
     unlockAudio();
     if (target === null || mult === 0) {
       if (derived.currentTurnDarts.length === 2 && derived.currentTurnDarts.every(d => d.target === null)) {
@@ -310,6 +314,10 @@ export default function CutThroatScreen({
           })}
         </div>
 
+        {isWatching ? (
+          <WatchingCard myPlayerName={myPlayerName} />
+        ) : (
+        <>
         {/* Fast 1-Tap Cut-Throat Dart Entry Pad */}
         <div className="ct-keypad" role="group" aria-label="Cut-Throat dart entry">
           {CUTTHROAT_TARGETS.map(target => {
@@ -403,6 +411,8 @@ export default function CutThroatScreen({
             {showHistory ? 'Hide Turns' : `✏️ Edit Turns (${derived.turnSummaries.length})`}
           </button>
         </div>
+        </>
+        )}
       </div>
 
       {/* Turn History & Inline Turn Editor */}

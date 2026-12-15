@@ -296,3 +296,41 @@ describe('Cut-Throat Cricket scoring engine', () => {
     expect(u2.players[1].score).toBe(0);
   });
 });
+
+describe('Cut-Throat undo and edit while another phone enters a dart', () => {
+  const flat = game => game.turns.flatMap(t => t.darts.map(({ target, mult }) => ({ target, mult })));
+
+  it('keeps the dart entered on one phone while another phone undoes', () => {
+    const base = recordCutThroatDart(createCutThroatGame(['A', 'B']), d(19, 1)); // dart 1 entered wrong
+    const phoneA = undoCutThroatDart(base, Date.now() + 1000); // A removes dart 1
+    const phoneB = recordCutThroatDart(base, d(18, 1)); // B enters dart 2 at the same time
+
+    for (const merged of [mergeCutThroatGame(phoneA, phoneB), mergeCutThroatGame(phoneB, phoneA)]) {
+      expect(flat(merged)).toEqual([d(18, 1)]);
+    }
+    expect(mergeCutThroatGame(phoneA, phoneB).turns).toEqual(mergeCutThroatGame(phoneB, phoneA).turns);
+  });
+
+  it('keeps the dart entered on one phone while another phone edits an earlier turn', () => {
+    let base = createCutThroatGame(['A', 'B']);
+    [d(20, 1), miss, miss].forEach(dart => { base = recordCutThroatDart(base, dart); });
+    const phoneA = editCutThroatTurn(base, 0, [d(20, 3), miss, miss], Date.now() + 1000);
+    const phoneB = recordCutThroatDart(base, d(19, 2));
+
+    const merged = mergeCutThroatGame(phoneB, phoneA);
+    expect(flat(merged)).toEqual([d(20, 3), miss, miss, d(19, 2)]);
+    expect(mergeCutThroatGame(phoneA, phoneB).turns).toEqual(merged.turns);
+  });
+
+  it('settles once every phone has the merged copy', () => {
+    const base = recordCutThroatDart(createCutThroatGame(['A', 'B']), d(19, 1));
+    const phoneA = undoCutThroatDart(base, Date.now() + 1000);
+    const phoneB = recordCutThroatDart(base, d(18, 1));
+    const merged = mergeCutThroatGame(phoneA, phoneB);
+
+    // Merging again with either phone's old copy adds nothing and brings nothing back.
+    expect(flat(mergeCutThroatGame(merged, phoneA))).toEqual([d(18, 1)]);
+    expect(flat(mergeCutThroatGame(merged, phoneB))).toEqual([d(18, 1)]);
+    expect(flat(mergeCutThroatGame(phoneB, merged))).toEqual([d(18, 1)]);
+  });
+});

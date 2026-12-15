@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { combineRoomPlayers } from '../roomPlayers.js';
 import {
   announceRoom,
   clearRoom,
@@ -333,29 +334,7 @@ export default function RoomLobby({ roomCode, isHost, myPlayerName, defaultTieBr
     extras = localExtrasRef.current,
     guestsByJoiner = remoteGuestsRef.current,
   ) {
-    const seen = new Set();
-    const out = [];
-    const pushUnique = (raw) => {
-      const trimmed = (raw || '').trim();
-      const norm = trimmed.toLowerCase();
-      if (!trimmed || seen.has(norm)) return;
-      seen.add(norm);
-      out.push(trimmed);
-    };
-
-    // Host first, followed by host's local players
-    if (baseNames.length > 0) pushUnique(baseNames[0]);
-    (extras || []).forEach(pushUnique);
-
-    // Each remote joiner followed by any local players on their device
-    baseNames.slice(1).forEach(joiner => {
-      pushUnique(joiner);
-      const norm = (joiner || '').trim().toLowerCase();
-      const jGuests = guestsByJoiner?.[norm] || [];
-      jGuests.forEach(pushUnique);
-    });
-
-    return out;
+    return combineRoomPlayers(baseNames[0], extras, baseNames.slice(1), guestsByJoiner).players;
   }
 
   function pickDefaultGuestName(existingNames) {
@@ -447,31 +426,14 @@ export default function RoomLobby({ roomCode, isHost, myPlayerName, defaultTieBr
     clearRoomPlayers(roomCode);
     localStorage.removeItem(`room-players-list:${roomCode}`);
     localStorage.removeItem(`room-settings:${roomCode}`);
-    const hasRemoteJoiners = names.slice(1).filter(Boolean).length > 0;
 
-    // Map each device owner (normalized name) -> all players sharing that device
-    const devicePlayersMap = {};
-    const hostName = (names[0] || '').trim();
-    const hostExtras = cleanNames(localExtras);
-    const hostLocalPlayers = hostExtras.length > 0
-      ? getCombinedPlayers([hostName], hostExtras, {})
-      : null;
-    if (hostName && hostLocalPlayers && hostLocalPlayers.length > 1) {
-      devicePlayersMap[hostName.toLowerCase()] = hostLocalPlayers;
-    }
+    // Which players each phone holds, from the same list the game starts with.
+    const { players, byDevice } = combineRoomPlayers(names[0], localExtras, names.slice(1), remoteGuests);
+    const devicePlayersMap = Object.fromEntries(Object.entries(byDevice).filter(([, onPhone]) => onPhone.length > 1));
+    const hostLocalPlayers = devicePlayersMap[(names[0] || '').trim().toLowerCase()] ?? null;
 
-    names.slice(1).forEach(joiner => {
-      const trimmed = (joiner || '').trim();
-      const norm = trimmed.toLowerCase();
-      const jGuests = cleanNames(remoteGuestsRef.current?.[norm] || []);
-      if (trimmed && jGuests.length > 0) {
-        devicePlayersMap[norm] = getCombinedPlayers([trimmed], jGuests, {});
-      }
-    });
-
-    onStart(filled, false, tieBreaker, gameType, {
+    onStart(players, false, tieBreaker, gameType, {
       hammerMode,
-      sharedDevice: !hasRemoteJoiners,
       hostLocalPlayers,
       devicePlayersMap: Object.keys(devicePlayersMap).length > 0 ? devicePlayersMap : null,
     });

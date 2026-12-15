@@ -836,3 +836,25 @@ describe('new Cricket modes integration in createGame and mergeGameState', () =>
     }
   });
 });
+
+describe('which players a phone controls', () => {
+  it("gives every player to a shared phone only when it's solo or the room's host", () => {
+    const game = { ...createGame(['Ben', 'Kate']), sharedDevice: true };
+
+    expect(getLocalPlayerIndices(game, 'Ben', false, false)).toEqual([0, 1]);
+    expect(getLocalPlayerIndices(game, 'Ben', true, true)).toEqual([0, 1]);
+    // A friend who joins the room late only gets their own player once they're added.
+    expect(getLocalPlayerIndices(game, 'Alex', false, true)).toEqual([]);
+    const withAlex = { ...game, players: [...game.players, { ...game.players[0], name: 'Alex' }] };
+    expect(getLocalPlayerIndices(withAlex, 'Alex', false, true)).toEqual([2]);
+  });
+
+  it('gives a named phone with no player in the game nobody to score', () => {
+    for (const type of ['folly', 'cricket', 'cutthroat', 'countup', 'hammer']) {
+      const game = createGame(['Ben', 'Kate', 'Sam'], {}, 'playoff', type);
+
+      expect(getLocalPlayerIndices(game, 'Alex', false, true)).toEqual([]);
+      expect(getLocalPlayerIndices(game, 'kate', false, true)).toEqual([1]);
+    }
+  });
+});

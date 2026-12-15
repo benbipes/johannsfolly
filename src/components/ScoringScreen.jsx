@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { CLOSED_INDEX, gameTypeOf, getCricketMarksOn, getMaxTargetIndex, getStandingsLabel, getTargetLabel, getPastBullNumber, isBullTarget, processDarts, getPlayerMarks, canBackOutLastTurn, canBackOutScore } from '../gameLogic.js';
 import { playSound, playRandomMissSwear, playBridgeSplash, BRIDGE_SOUND_MS, isSoundEnabled, toggleSound, unlockAudio } from '../audio.js';
 import logoImg from '../assets/logo.png';
+import WatchingCard from './WatchingCard.jsx';
 
 export default function ScoringScreen({
   game,
@@ -36,9 +37,11 @@ export default function ScoringScreen({
   const boundIdx = myPlayerName
     ? game.players.findIndex(p => p.name?.trim().toLowerCase() === myPlayerName.trim().toLowerCase())
     : -1;
-  const controllableIndices = Array.isArray(localPlayerIndices) && localPlayerIndices.length > 0
+  const controllableIndices = Array.isArray(localPlayerIndices)
     ? localPlayerIndices
     : (boundIdx >= 0 ? [boundIdx] : game.players.map((_, i) => i));
+  // A phone with no player in the game only watches.
+  const isWatching = controllableIndices.length === 0;
   const isBoundToSingleUser = controllableIndices.length === 1;
   const preferredIdx = controllableIndices.find(idx => (game.players[idx]?.roundCompleted ?? 0) < game.round)
     ?? (controllableIndices.includes(playerIndex) ? playerIndex : controllableIndices[0]);
@@ -105,7 +108,7 @@ export default function ScoringScreen({
   // Scores the darts just thrown. "Jump off a bridge" throws all three as misses at once,
   // and its splash takes the place of the usual three-miss sounds.
   function handleDarts(types, { bridge = false } = {}) {
-    if (setDone || isRoundScored) return;
+    if (isWatching || setDone || isRoundScored) return;
     unlockAudio();
 
     const type = types[types.length - 1];
@@ -279,7 +282,9 @@ export default function ScoringScreen({
       {/* Main Scoring Body: Side-by-side in landscape/iPad, stacked in portrait */}
       <div className="scoring-main-body">
         <div className="scoring-turn-column">
-          {isRoundScored ? (
+          {isWatching ? (
+            <WatchingCard myPlayerName={myPlayerName} />
+          ) : isRoundScored ? (
             // Who else still has to throw shows as the check marks in the standings below.
             <div className="card" style={{ textAlign: 'center', padding: '1.25rem 1rem' }}>
               <div style={{ fontSize: '2.4rem', lineHeight: 1, marginBottom: '0.35rem', color: 'var(--accent)' }}>✓</div>

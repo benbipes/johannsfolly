@@ -168,11 +168,14 @@ export function createGame(playerNames, legsWonMap = {}, tieBreaker = 'playoff',
  * Returns the player indices this device controls in a game.
  * Supports solo, all-local pass-and-play, standard 1-player-per-phone online rooms,
  * and hybrid rooms where the host and/or any remote joiner added local guests on their device.
+ * A named phone that matches no player controls nobody, and only watches.
  */
-export function getLocalPlayerIndices(game, myPlayerName, isHost = false) {
+export function getLocalPlayerIndices(game, myPlayerName, isHost = false, inRoom = false) {
   const players = game?.players || [];
   if (players.length === 0) return [];
-  if (game?.sharedDevice) return players.map((_, i) => i);
+  // A shared phone holds every player, but in a room only the host's phone can be it.
+  // Games started before rooms stopped setting this can still have it.
+  if (game?.sharedDevice && (!inRoom || isHost)) return players.map((_, i) => i);
 
   const myKey = myPlayerName?.trim().toLowerCase();
   if (myKey && game?.devicePlayersMap && typeof game.devicePlayersMap === 'object') {
@@ -191,7 +194,7 @@ export function getLocalPlayerIndices(game, myPlayerName, isHost = false) {
   }
   if (myKey) {
     const idx = players.findIndex(p => p.name?.trim().toLowerCase() === myKey);
-    if (idx >= 0) return [idx];
+    return idx >= 0 ? [idx] : [];
   }
   return players.map((_, i) => i);
 }

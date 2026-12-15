@@ -1275,7 +1275,7 @@ export default function App() {
   }
 
   if (view === 'playoff') {
-    const playoffLocalIndices = getLocalPlayerIndices(game, myPlayerName, isHost);
+    const playoffLocalIndices = getLocalPlayerIndices(game, myPlayerName, isHost, Boolean(roomCode));
     return (
       <>
         {backoutToastOverlay}
@@ -1315,7 +1315,7 @@ export default function App() {
 
   // scoring view — dispatch by game mode
   const activeGameType = gameTypeOf(game);
-  const localPlayerIndices = getLocalPlayerIndices(game, myPlayerName, isHost);
+  const localPlayerIndices = getLocalPlayerIndices(game, myPlayerName, isHost, Boolean(roomCode));
 
   if (activeGameType === 'cutthroat') {
     return (
@@ -1325,6 +1325,7 @@ export default function App() {
         <CutThroatScreen
           game={game}
           myPlayerName={myPlayerName}
+          localPlayerIndices={localPlayerIndices}
           roomCode={roomCode}
           onRecordDart={handleCutThroatDart}
           onUndoDart={handleCutThroatUndo}

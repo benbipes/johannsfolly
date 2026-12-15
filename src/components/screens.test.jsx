@@ -491,3 +491,32 @@ describe('New Cricket mode screens', () => {
     expect(playoffAlexHtml).not.toContain('Observing live tie-breaker');
   });
 });
+
+describe('a phone with no player in the game', () => {
+  const names = ['Ben', 'Kate', 'Sam'];
+  const props = { myPlayerName: 'Alex', localPlayerIndices: [], onQuit: () => {} };
+  const html = element => renderToString(element).replaceAll('<!-- -->', '');
+
+  it('only watches Count Up, Hammer and Cut-Throat', () => {
+    const countUp = html(<CountUpScreen game={createCountUpGame(names)} {...props} onSubmitTurn={() => {}} onBackOutTurn={() => {}} />);
+    const hammer = html(<HammerScreen game={createHammerGame(names)} {...props} onSubmitTurn={() => {}} onBackOutTurn={() => {}} />);
+    const cutThroat = html(<CutThroatScreen game={createCutThroatGame(names)} {...props} onRecordDart={() => {}} onUndoDart={() => {}} onEditTurn={() => {}} />);
+
+    for (const screen of [countUp, hammer, cutThroat]) {
+      expect(screen).toContain('Watching');
+      expect(screen).toContain("Alex isn&#x27;t playing in this game.");
+      expect(screen).not.toContain('player-tabs');
+      expect(screen).not.toContain('Back Out');
+    }
+    expect(cutThroat).not.toContain('ct-keypad');
+    expect(cutThroat).not.toContain('Undo Dart');
+  });
+
+  it("only watches Johann's Folly and Cricket until it's added as a player", () => {
+    const game = createGame(names);
+    const screen = html(<ScoringScreen game={game} player={game.players[0]} playerIndex={0} {...props} onTurnComplete={() => {}} />);
+
+    expect(screen).toContain('Watching');
+    expect(screen).not.toContain('player-tabs');
+  });
+});
