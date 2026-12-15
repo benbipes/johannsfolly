@@ -691,3 +691,19 @@ describe('player counts for older results', () => {
     expect(getLeaderboard().find(e => e.name === 'Ben')).toMatchObject({ games: 1, wins: 1 });
   });
 });
+
+describe('keeping each player to their newest 1,000 games', () => {
+  it('drops the oldest games even when older games arrive by sync after newer ones', () => {
+    const game = (id, date) => ({ gameId: id, date, won: false, rounds: 8, totalMarks: 10, playerCount: 2 });
+    const stored = Array.from({ length: 1000 }, (_, i) => game(`n${i}`, `2026-06-01T${String(i).padStart(6, '0')}`));
+    localStorage.setItem(HISTORY_KEY, JSON.stringify({ players: { Sam: { games: stored } }, recordedIds: {} }));
+
+    // An older game turns up from the online history, after the newer ones.
+    mergeLeaderboardData({ players: { Sam: { games: [game('old', '2025-01-01')] } } });
+
+    const ids = JSON.parse(localStorage.getItem(HISTORY_KEY)).players.Sam.games.map(g => g.gameId);
+    expect(ids).toHaveLength(1000);
+    expect(ids).not.toContain('old');
+    expect(ids).toContain('n0');
+  });
+});

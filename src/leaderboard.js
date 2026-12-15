@@ -13,6 +13,13 @@ const CHANNEL_NAME = 'jf:leaderboard';
 // Games kept on the phone for each player. The full history is stored online.
 const MAX_GAMES_PER_PLAYER = 1000;
 
+// Keeps a player's newest games. Synced games are added at the end whatever their date,
+// so sort by date first or newer games could be the ones dropped.
+function newestGames(games) {
+  if (games.length <= MAX_GAMES_PER_PLAYER) return games;
+  return [...games].sort((a, b) => (a?.date ?? '').localeCompare(b?.date ?? '')).slice(-MAX_GAMES_PER_PLAYER);
+}
+
 // Other names a player has used, in lowercase, mapped to the name to show.
 // Games stay stored under their original names, so a merge can be undone.
 const NAME_ALIASES = {
@@ -155,9 +162,7 @@ export function mergeLeaderboardData(remoteData) {
       changed = true;
     }
 
-    if (localPlayer.games.length > MAX_GAMES_PER_PLAYER) {
-      localPlayer.games = localPlayer.games.slice(-MAX_GAMES_PER_PLAYER);
-    }
+    localPlayer.games = newestGames(localPlayer.games);
   });
 
   if (changed) {
@@ -554,9 +559,7 @@ export function recordGame(players, winnerIndices, totalRounds, marksPerPlayer, 
     if (gameType && gameType !== 'folly') game.game = gameType;
     data.players[name].games.push(game);
 
-    if (data.players[name].games.length > MAX_GAMES_PER_PLAYER) {
-      data.players[name].games = data.players[name].games.slice(-MAX_GAMES_PER_PLAYER);
-    }
+    data.players[name].games = newestGames(data.players[name].games);
   });
 
   saveRaw(data);
