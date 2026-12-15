@@ -3163,3 +3163,25 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
   color: var(--muted);
   line-height: 1.3;
 }
+
+/* Short phones such as the iPhone SE: tighten the Johann's Folly and Cricket scoring screen
+   so a full game fits without scrolling. Taller phones are unchanged. */
+@media (max-width: 767px) and (orientation: portrait) and (max-height: 600px) {
+  .figma-scoring-screen { gap: 0.4rem; }
+  .figma-scoring-screen .scoring-main-body { gap: 0.4rem; }
+  .figma-scoring-screen .player-tabs { gap: 0.4rem; padding-bottom: 0; }
+  .figma-scoring-screen .player-tab { padding: 0.4rem 0.7rem; font-size: 0.95rem; }
+  .figma-scoring-screen .figma-turn-title { margin-bottom: 0.2rem; }
+  .figma-scoring-screen .figma-hero-target { height: 2.9rem; font-size: 2.9rem; }
+  .figma-scoring-screen .figma-hero-target.is-cricket { font-size: 2.1rem; }
+  .figma-scoring-screen .figma-dart-card { height: 40px; }
+  .figma-scoring-screen .figma-header-logo { height: 26px; }
+  .figma-scoring-screen .figma-score-grid { gap: 0.4rem; }
+  .figma-scoring-screen .figma-score-btn { height: 40px; }
+  .figma-scoring-screen .scoring-action-slot { height: 2.3rem; margin-top: 0.4rem; }
+  .figma-scoring-screen .figma-standings-card { padding: 0.5rem 0.6rem; }
+  .figma-scoring-screen .figma-standings-title { margin-bottom: 0.3rem; }
+  .figma-scoring-screen .figma-standings-list { gap: 0.25rem; }
+  .figma-scoring-screen .figma-standings-row { padding: 0.2rem 0.75rem; }
+  .figma-scoring-screen .scoring-bottom-links { padding: 0; }
+}
